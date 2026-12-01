@@ -8,7 +8,7 @@
 [Setup]
 AppName=SkyWeave
 AppVersion={#AppVersion}
-AppPublisher=MITRIXO / FS Madness Pilot
+AppPublisher=MITRIXO / FSMADDNESSPILOT
 AppPublisherURL=https://skyweave.mitrixo.com
 AppSupportURL=https://github.com/michaelmagdy15/FreeWeatherEnhancement/issues
 AppUpdatesURL=https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases
@@ -40,6 +40,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "installbridge"; Description: "Install or update MSFS 2024 In-Sim Weather Bridge into Community folder"; GroupDescription: "MSFS 2024 Integration"
 
 [Files]
+Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "bin\Release\App\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "atmosphere\*"; DestDir: "{app}\atmosphere"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "bridge\SkyWeaveWeatherBridge\*"; DestDir: "{app}\bridge\SkyWeaveWeatherBridge"; Flags: ignoreversion recursesubdirs createallsubdirs

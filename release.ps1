@@ -183,6 +183,8 @@ if (Test-Path $portableStage) { Remove-Item $portableStage -Recurse -Force }
 New-Item -ItemType Directory -Path $portableStage | Out-Null
 
 Copy-Item -Path (Join-Path $publishDir "*") -Destination $portableStage -Recurse -Force
+if (Test-Path (Join-Path $ScriptDir "LICENSE")) { Copy-Item (Join-Path $ScriptDir "LICENSE") $portableStage -Force }
+if (Test-Path (Join-Path $ScriptDir "THIRD-PARTY-NOTICES.md")) { Copy-Item (Join-Path $ScriptDir "THIRD-PARTY-NOTICES.md") $portableStage -Force }
 Copy-Item -Path (Join-Path $ScriptDir "atmosphere") -Destination (Join-Path $portableStage "atmosphere") -Recurse -Force
 $portableBridgeDest = Join-Path $portableStage "bridge"
 New-Item -ItemType Directory -Path $portableBridgeDest -Force | Out-Null

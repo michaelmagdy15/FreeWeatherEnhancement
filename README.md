@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://skyweave.mitrixo.com"><img src="https://img.shields.io/badge/Website-skyweave.mitrixo.com-0EA5E9" alt="Official Website" /></a>
-  <a href="https://www.youtube.com/@FSMADNESSPILOT"><img src="https://img.shields.io/badge/YouTube-FS%20Madness%20Pilot-EF4444?logo=youtube" alt="FS Madness Pilot YouTube" /></a>
+  <a href="https://www.youtube.com/@FSMADNESSPILOT"><img src="https://img.shields.io/badge/YouTube-FSMADDNESSPILOT-EF4444?logo=youtube" alt="FSMADDNESSPILOT YouTube" /></a>
   <a href="https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/michaelmagdy15/FreeWeatherEnhancement?color=38BDF8&label=Latest%20Release" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38BDF8.svg" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/Tests-466%20Passing-10B981.svg" alt="Tests: 466 Passing" />
@@ -21,7 +21,7 @@
   <img src="https://img.shields.io/badge/Cost-100%25%20Free%20Forever-10B981.svg" alt="Free Forever" />
 </p>
 
-> 🌐 **Official Website:** [skyweave.mitrixo.com](https://skyweave.mitrixo.com) · 🎬 **YouTube Channel:** [FS Madness Pilot](https://www.youtube.com/@FSMADNESSPILOT) · **100% Free Gift to the MSFS Community (MIT)**
+> 🌐 **Official Website:** [skyweave.mitrixo.com](https://skyweave.mitrixo.com) · 🎬 **YouTube Channel:** [FSMADDNESSPILOT](https://www.youtube.com/@FSMADNESSPILOT) · **100% Free Gift to the MSFS Community (MIT)**
 
 ---
 
@@ -223,28 +223,45 @@ SkyWeave is built cleanly with .NET 8 and WPF with strict adherence to out-of-pr
 
 ## 🌐 Open Data Sources (Zero Paid Keys)
 
-SkyWeave utilizes exclusively open, high-reliability public meteorological APIs:
-- **Aviation Weather Center (NOAA / AWC):** METAR, TAF, SIGMETs, and AIRMETs.
-- **NOAA TGFTP:** Backup global METAR/TAF raw feeds.
-- **Open-Meteo:** High-resolution regional and global models (HRRR 3 km, ICON-EU 7 km, GFS 0.11°, ECMWF IFS) across 19 pressure levels, plus ERA5 historical reanalysis archives.
+SkyWeave utilizes exclusively open, high-reliability public meteorological and geospatial APIs:
+- **Aviation Weather Center (NOAA / AWC) & NOAA TGFTP:** Global METAR, TAF, SIGMETs, AIRMETs, and PIREPs.
+- **NOAA National Hurricane Center (NHC):** Live active tropical cyclone tracking (`CurrentStorms.json`).
+- **Open-Meteo (CC BY 4.0):** High-resolution regional and global models (HRRR 3 km, ICON-EU 7 km, GFS 0.11°, ECMWF IFS) across 19 pressure levels, plus ERA5 historical reanalysis archives.
+- **NASA GIBS & EUMETSAT:** Keyless VIIRS True Color, GOES-East, GOES-West, and Meteosat IR satellite map overlay tiles.
 - **RainViewer:** Global radar precipitation tile mosaics.
-- **CartoDB:** Dark Matter high-resolution geographic basemap tiles.
+- **CARTO & OpenStreetMap:** Dark Matter geographic basemap tiles (ODbL).
 - **VATSIM & IVAO:** Live online virtual traffic and air traffic control ATIS broadcasts.
-- **Airmate Aero & ChartFox:** Free worldwide official Aeronautical Information Publication (AIP) charts.
+- **SimBrief (Navigraph), Airmate Aero & ChartFox:** Flight plans and free worldwide official Aeronautical Information Publication (AIP) charts.
+
+---
+
+## 🙏 Credits & Third-Party Attributions
+
+SkyWeave builds upon the generous work of independent simulator creators, scientists, and open-source maintainers (see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for complete license notices):
+
+- **AtmosphereMod (`v0.8.0`) — Created by [tomwhoca](https://github.com/tomwhoca/AtmosphereMod):**  
+  Full credit for the AtmosphereMod DXIL shader patcher (`AtmosphereMod.addon64`), METAR boundary-layer haze, 32-slice cloud anchoring, volumetric cloud lighting, fly-through cloud optics, `tunables.ini` architecture, and the AtmosphereMod EFB companion app goes entirely to **tomwhoca** (AtmosphereMod Freeware Licence v1.0).
+- **ReShade Add-on API — [Patrick Mours (crosire)](https://github.com/crosire/reshade):** BSD 3-Clause shader hook framework (`ReShade64` with full add-on support) hosting AtmosphereMod.
+- **Ozone Climatology Dataset — J.P.F. Fortuin & H. Kelder (1998) / [KNMI TEMIS](https://www.temis.nl/data/fortuin.html):** Zonal-mean total column ozone measurements (`J. Geophys. Res. 103(D24), 31709-31734`).
+- **Desktop & MVVM Libraries:** [**WPF-UI**](https://github.com/lepoco/wpfui) by **Lepo.co (Leszek Pomianowski & contributors)** (MIT) and [**CommunityToolkit.Mvvm**](https://github.com/CommunityToolkit/dotnet) by the **.NET Foundation & Microsoft** (MIT).
+- **Physics Formulations:** **D.C. Burnham & J.N. Hallock (1982)** wingtip wake vortex circulation model and **NASA Dryden / MIL-F-8785C** spectral turbulence model.
+- **Toolchain & SDK Components:** Microsoft Flight Simulator 2024 SimConnect SDK, .NET 8 / ASP.NET Core (Microsoft & .NET Foundation), Microsoft DirectX Shader Compiler (DXC, LLVM License), and Python Software Foundation Embeddable Runtime.
+- **Website Photography:** **Jakec** (`CC BY-SA 3.0`) and **Thomas Bresson** (`CC BY 3.0`), Wikimedia Commons.
 
 ---
 
 ## 🤝 Contributing & Community
 
-SkyWeave is an open-source project licensed under the **[MIT License](LICENSE)**. Contributions, pull requests, and feedback are warmly welcomed!
+SkyWeave is created by **Michael Magdy Mitry** ([MITRIXO](https://mitrixo.com) / [FSMADDNESSPILOT](https://www.youtube.com/@FSMADNESSPILOT)) as an open-source project licensed under the **[MIT License](LICENSE)** (original SkyWeave code). Contributions, pull requests, and feedback are warmly welcomed!
 
 - 🐛 **Report a Bug or Feedback:** [GitHub Issues](https://github.com/michaelmagdy15/FreeWeatherEnhancement/issues)
 - 💡 **Request a Feature:** [GitHub Discussions / Issues](https://github.com/michaelmagdy15/FreeWeatherEnhancement/issues)
+- 📄 **Third-Party Credits & Notices:** [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - 🧪 **Beta Testing:** See [BETA_TESTING.md](BETA_TESTING.md)
 
 ---
 
 <p align="center">
-  <sub>SkyWeave is an independent community project and is not affiliated with Microsoft, Asobo Studio, Active Sky, or StrataWX.</sub><br/>
+  <sub>SkyWeave is an independent community project by MITRIXO / FSMADDNESSPILOT and is not affiliated with or endorsed by tomwhoca (AtmosphereMod), Microsoft, Asobo Studio, ReShade, Active Sky, or StrataWX.</sub><br/>
   <b>Fly the real skies. Free forever.</b>
 </p>

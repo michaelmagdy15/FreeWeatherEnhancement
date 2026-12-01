@@ -11,6 +11,8 @@
                 <StackPanel>
                     <TextBlock Style="{StaticResource PageTitleText}" Text="AtmosphereMod v0.8.0 Optical Studio" />
                     <TextBlock Style="{StaticResource PageSubtitleText}" Text="{Binding AtmosphereStudio.StatusDetails}" />
+                    <TextBlock FontSize="11" Margin="0,3,0,0" Foreground="{StaticResource TextMutedBrush}"
+                               Text="AtmosphereMod by tomwhoca (github.com/tomwhoca/AtmosphereMod) | Ozone: Fortuin &amp; Kelder (1998) / KNMI TEMIS | ReShade by Patrick Mours" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Border Style="{StaticResource MetricTile}" Padding="10,6" Margin="0,0,8,0">

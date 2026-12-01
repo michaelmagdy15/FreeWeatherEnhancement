@@ -1,6 +1,6 @@
-# FS Madness Pilot — SkyWeave Launch Kit
+# FSMADDNESSPILOT — SkyWeave Launch Kit
 
-**Channel:** [FS Madness Pilot (`@FSMADNESSPILOT`)](https://www.youtube.com/@FSMADNESSPILOT)  
+**Channel:** [FSMADDNESSPILOT](https://www.youtube.com/@FSMADNESSPILOT)  
 **Product Website:** https://skyweave.mitrixo.com  
 **Repository & Free Download:** https://github.com/michaelmagdy15/FreeWeatherEnhancement  
 **License:** 100% Free & Open Source (MIT) — Zero Accounts, Zero Subscriptions, Zero API Keys
@@ -20,7 +20,7 @@
 
 ### Video Chapters & Talking Points (~6–8 minutes)
 - **`00:00` — Honest Comeback Hook (30s)**
-  - *"Hey pilots, welcome back to FS Madness Pilot. It's been over a year since my last upload, and I didn't want to come back with just another flight video. Instead, I built something for every single person flying Microsoft Flight Simulator 2024."*
+  - *"Hey pilots, welcome back to FSMADDNESSPILOT. It's been over a year since my last upload, and I didn't want to come back with just another flight video. Instead, I built something for every single person flying Microsoft Flight Simulator 2024."*
 - **`00:45` — Why SkyWeave Exists ($0 Gift to the Community)**
   - Tired of watching payware add-ons charge $20–$35 for weather injection, turbulence tweaks, or atmospheric shaders that should belong to the whole sim community.
   - SkyWeave is completely free, MIT open-source, runs out-of-process so it can never CTD your sim, and requires **zero subscriptions and zero API keys**.
@@ -35,7 +35,7 @@
 - **`05:30` — Flight Deck Companion & Radar/EFB**
   - Briefly tour the Tablet **Web EFB** (`:54170`), **Collins WXR-2100** tilt radar, keyless **NASA GIBS / GOES / EUMETSAT** satellite overlay, **NOAA NHC** cyclones, dew/fog + 12-hour **wet runway** tracking, and **Airmate/ChartFox** free AIP charts.
 - **`06:30` — Setup & Call to Action**
-  - Head to **[skyweave.mitrixo.com](https://skyweave.mitrixo.com)**, download the installer, and drop your first flight report in the comments. Subscribe to **FS Madness Pilot** — lots more free community builds coming.
+  - Head to **[skyweave.mitrixo.com](https://skyweave.mitrixo.com)**, download the installer, and drop your first flight report in the comments. Subscribe to **FSMADDNESSPILOT** — lots more free community builds coming.
 
 ### Video Description Template
 ```text
@@ -46,11 +46,18 @@ Source code (MIT): https://github.com/michaelmagdy15/FreeWeatherEnhancement
 What SkyWeave gives you for $0:
 - 3 Operation Modes: SkyWeave Direct (MSFS Live + regional anchoring), Live Preset (HRRR/ICON/GFS/ECMWF), Atmosphere Only
 - GA vs Airliner 6-DOF motion profiles + Burnham-Hallock wake vortices + solar daytime thermals
-- AtmosphereMod 0.8.0 shader integration + 16 Seasonal x Solar presets + night cloud dimming
+- AtmosphereMod 0.8.0 integration + 16 Seasonal x Solar presets + night cloud dimming
 - Keyless NASA GIBS / GOES / EUMETSAT satellite overlay + NHC tropical cyclone tracking
 - Dew/fog + 12h wet runway drying model, Collins WXR-2100 scope, VATSIM/IVAO/SayIntentions match, and Web EFB tablet app
 
-Built by Michael Magdy Mitry (MITRIXO / FS Madness Pilot). Fly free.
+Credits & Attributions:
+- AtmosphereMod created by tomwhoca: https://github.com/tomwhoca/AtmosphereMod
+- ReShade by Patrick Mours (crosire): https://reshade.me
+- Ozone Climatology: Fortuin & Kelder (1998) / KNMI TEMIS
+- Open data: NOAA AWC & NHC, Open-Meteo (CC BY 4.0), NASA GIBS, EUMETSAT, RainViewer, CARTO/OSM, VATSIM, IVAO
+- Full notices: https://github.com/michaelmagdy15/FreeWeatherEnhancement/blob/master/THIRD-PARTY-NOTICES.md
+
+Built by Michael Magdy Mitry (MITRIXO / FSMADDNESSPILOT). Fly free.
 ```
 
 ---
@@ -87,7 +94,7 @@ Save this into your video workspace as `Motion.md` and run it with the newly ins
 ## Scene 1: Channel Return Bumper (4s)
 - Deep midnight-slate background matching skyweave.mitrixo.com.
 - Subtle horizontal radar sweep line + altitude tape ticks resolving smoothly from center.
-- Center typography: "FS MADNESS PILOT" fades cleanly, then settles below: "PRESENTS · SKYWEAVE".
+- Center typography: "FSMADDNESSPILOT" fades cleanly, then settles below: "PRESENTS · SKYWEAVE".
 
 ## Scene 2: Three Modes Card Reveal (6s)
 - 3 minimal glass-free dark tiles slide up 12px sequentially (stagger 120ms):

@@ -356,6 +356,25 @@
                     </StackPanel>
                 </Border>
             </Grid>
+
+            <!-- Credits & Third-Party Attributions -->
+            <Border Style="{StaticResource GlassCard}" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,8" Text="CREDITS &amp; THIRD-PARTY ATTRIBUTIONS" />
+                    <TextBlock FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,0,0,4">
+                        <Run Text="AtmosphereMod (Shaders, Haze &amp; Cloud Anchoring):" FontWeight="SemiBold" Foreground="{StaticResource AccentAmberBrush}" />
+                        <Run Text="Created by tomwhoca (github.com/tomwhoca/AtmosphereMod, Freeware Licence v1.0). ReShade Add-on API by Patrick Mours (crosire, BSD 3-Clause)." />
+                    </TextBlock>
+                    <TextBlock FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,4">
+                        <Run Text="Scientific Models:" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <Run Text="Fortuin &amp; Kelder (1998) / KNMI TEMIS Ozone Climatology; Burnham-Hallock (1982) Wake Vortices; NASA Dryden Spectral Turbulence." />
+                    </TextBlock>
+                    <TextBlock FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap">
+                        <Run Text="Libraries &amp; Open Data Feeds:" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                        <Run Text="WPF-UI (Lepo.co), CommunityToolkit.Mvvm (.NET Foundation), NOAA AWC &amp; NHC, Open-Meteo (CC BY 4.0), NASA GIBS, EUMETSAT, RainViewer, CARTO / OpenStreetMap, VATSIM, IVAO, Airmate, ChartFox, SimBrief. Built by Michael Magdy Mitry (MITRIXO / FSMADDNESSPILOT)." />
+                    </TextBlock>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>
