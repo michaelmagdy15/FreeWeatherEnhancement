@@ -43,7 +43,6 @@ Name: "installbridge"; Description: "Install or update MSFS 2024 In-Sim Weather 
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "bin\Release\App\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "atmosphere\*"; DestDir: "{app}\atmosphere"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "bridge\SkyWeaveWeatherBridge\*"; DestDir: "{app}\bridge\SkyWeaveWeatherBridge"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "bridge\SkyWeaveWeatherBridge\*"; DestDir: "{code:GetSelectedCommunityDir}\SkyWeaveWeatherBridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallBridge
 
@@ -54,6 +53,7 @@ Name: "{commondesktop}\SkyWeave"; Filename: "{app}\SkyWeave.App.exe"; WorkingDir
 
 [Run]
 Filename: "{app}\SkyWeave.App.exe"; Description: "{cm:LaunchProgram,SkyWeave}"; Flags: nowait postinstall skipifsilent
+Filename: "https://github.com/tomwhoca/AtmosphereMod/releases/latest"; Description: "Open official AtmosphereMod releases page (by tomwhoca) in browser"; Flags: shellexec postinstall skipifsilent unchecked
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\logs"

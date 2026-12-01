@@ -1,8 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using SkyWeave.Core.Models;
 using SkyWeave.Core.Services;
 using Xunit;
@@ -389,5 +395,194 @@ public class AtmosphereModTests
         Assert.NotNull(secondOut.Atmosphere);
         Assert.Equal(AtmosphereAirMass.Haze, secondOut.Atmosphere!.AirMass);
         Assert.Equal(atmo.OzoneDobsonUnits, secondOut.Atmosphere.OzoneDobsonUnits, 3);
+    }
+
+    [Fact]
+    public void AtmosphereModService_ParseLatestReleaseJson_ExtractsOfficialAssetAndRejectsUntrustedUrls()
+    {
+        const string validJson = """
+            {
+              "tag_name": "v0.8.0",
+              "html_url": "https://github.com/tomwhoca/AtmosphereMod/releases/tag/v0.8.0",
+              "assets": [
+                {
+                  "name": "AtmosphereMod-0.8.0.zip",
+                  "size": 21995366,
+                  "browser_download_url": "https://github.com/tomwhoca/AtmosphereMod/releases/download/v0.8.0/AtmosphereMod-0.8.0.zip"
+                }
+              ]
+            }
+            """;
+
+        var parsed = AtmosphereModService.ParseLatestReleaseJson(validJson);
+        Assert.NotNull(parsed);
+        Assert.Equal("v0.8.0", parsed!.TagName);
+        Assert.Equal("AtmosphereMod-0.8.0.zip", parsed.AssetName);
+        Assert.Equal(21995366, parsed.SizeBytes);
+
+        const string untrustedHostJson = """
+            {
+              "tag_name": "v0.8.0",
+              "html_url": "https://github.com/tomwhoca/AtmosphereMod/releases/tag/v0.8.0",
+              "assets": [
+                {
+                  "name": "AtmosphereMod-0.8.0.zip",
+                  "size": 1234,
+                  "browser_download_url": "https://evil.example.com/AtmosphereMod-0.8.0.zip"
+                }
+              ]
+            }
+            """;
+        Assert.Null(AtmosphereModService.ParseLatestReleaseJson(untrustedHostJson));
+
+        const string insecureHttpJson = """
+            {
+              "tag_name": "v0.8.0",
+              "html_url": "https://github.com/tomwhoca/AtmosphereMod/releases/tag/v0.8.0",
+              "assets": [
+                {
+                  "name": "AtmosphereMod-0.8.0.zip",
+                  "size": 1234,
+                  "browser_download_url": "http://github.com/tomwhoca/AtmosphereMod/releases/download/v0.8.0/AtmosphereMod-0.8.0.zip"
+                }
+              ]
+            }
+            """;
+        Assert.Null(AtmosphereModService.ParseLatestReleaseJson(insecureHttpJson));
+    }
+
+    [Fact]
+    public void AtmosphereModService_ExtractZipSafely_BlocksZipSlipPathTraversal()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "SkyWeave_ZipSlipTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        string zipPath = Path.Combine(tempRoot, "malicious.zip");
+        string extractDir = Path.Combine(tempRoot, "nested", "extract");
+        string escapedFile = Path.Combine(tempRoot, "escape.txt");
+
+        try
+        {
+            using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("../../escape.txt");
+                using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+                writer.Write("pwned");
+            }
+
+            Assert.Throws<InvalidDataException>(() => AtmosphereModService.ExtractZipSafely(zipPath, extractDir));
+            Assert.False(File.Exists(escapedFile));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AtmosphereModService_DownloadAndInstallOfficialAsync_DownloadsExtractsAndSeedsTunables()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "SkyWeave_DownloadTest_" + Guid.NewGuid().ToString("N"));
+        string dataDir = Path.Combine(tempRoot, "data");
+        string sourceZip = Path.Combine(tempRoot, "AtmosphereMod-0.8.0.zip");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            using (var archive = ZipFile.Open(sourceZip, ZipArchiveMode.Create))
+            {
+                using (var w1 = new StreamWriter(archive.CreateEntry("AtmosphereMod-0.8.0/Install AtmosphereMod.cmd").Open(), Encoding.UTF8))
+                    w1.WriteLine("@echo off");
+                using (var w2 = new StreamWriter(archive.CreateEntry("AtmosphereMod-0.8.0/payload/tunables.ini").Open(), Encoding.UTF8))
+                    w2.WriteLine("# Official tomwhoca tunables\nenabled = 1\nT16 = 1.25");
+                using (var w3 = new BinaryWriter(archive.CreateEntry("AtmosphereMod-0.8.0/payload/AtmosphereMod.addon64").Open()))
+                    w3.Write(new byte[] { 0x4D, 0x5A, 0x90, 0x00 });
+            }
+
+            byte[] zipBytes = await File.ReadAllBytesAsync(sourceZip);
+            string releaseJson = """
+                {
+                  "tag_name": "v0.8.0",
+                  "html_url": "https://github.com/tomwhoca/AtmosphereMod/releases/tag/v0.8.0",
+                  "assets": [
+                    {
+                      "name": "AtmosphereMod-0.8.0.zip",
+                      "size": 100,
+                      "browser_download_url": "https://github.com/tomwhoca/AtmosphereMod/releases/download/v0.8.0/AtmosphereMod-0.8.0.zip"
+                    }
+                  ]
+                }
+                """;
+
+            using var handler = new StubHttpMessageHandler(req =>
+            {
+                string url = req.RequestUri?.AbsoluteUri ?? string.Empty;
+                if (url.Equals(AtmosphereModService.OfficialReleasesApiUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                    };
+                }
+
+                if (url.Equals("https://github.com/tomwhoca/AtmosphereMod/releases/download/v0.8.0/AtmosphereMod-0.8.0.zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(zipBytes)
+                    };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+            using var httpClient = new HttpClient(handler);
+
+            var svc = new AtmosphereModService(dataDir);
+            var result = await svc.DownloadAndInstallOfficialAsync(httpClient: httpClient, launchInstaller: false);
+
+            Assert.True(result.Success, result.StatusMessage);
+            Assert.Equal("v0.8.0", result.InstalledTag);
+            Assert.False(result.LaunchedInstaller);
+            Assert.False(string.IsNullOrWhiteSpace(result.InstallerScriptPath));
+            Assert.True(File.Exists(result.InstallerScriptPath));
+            Assert.True(File.Exists(svc.TunablesFilePath));
+            Assert.Contains("# Official tomwhoca tunables", File.ReadAllText(svc.TunablesFilePath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [Fact]
+    public void AtmosphereModService_IsInstalled_ReturnsFalseOnCleanFolderWithoutBundledFiles()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SkyWeave_CleanAtmo_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var svc = new AtmosphereModService(tempDir);
+            bool installed = svc.IsInstalled(out int shaders, out bool hasAddon);
+            Assert.False(installed);
+            Assert.Equal(0, shaders);
+            Assert.False(hasAddon);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+    }
+
+    private sealed class StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responder(request));
     }
 }

@@ -135,11 +135,11 @@ if (-not (Test-Path (Join-Path $publishDir "wwwroot\index.html"))) {
     Write-Error "Web EFB static assets (wwwroot\index.html) missing from publish output. Refusing to package."
     exit 1
 }
-if (-not (Test-Path (Join-Path $ScriptDir "atmosphere\payload\AtmosphereMod.addon64"))) {
-    Write-Error "AtmosphereMod payload missing. Refusing to package."
+if (Test-Path (Join-Path $publishDir "atmosphere")) {
+    Write-Error "Unexpected bundled atmosphere directory in publish output. Refusing to package."
     exit 1
 }
-Write-Host "Self-contained publish verified (hostfxr + SimConnect + wwwroot + AtmosphereMod present)." -ForegroundColor Green
+Write-Host "Self-contained publish verified (hostfxr + SimConnect + wwwroot present; no third-party AtmosphereMod binaries bundled)." -ForegroundColor Green
 
 # Step 7: Compile Inno Setup Installer
 Write-Host "`n[7/8] Compiling Inno Setup installer..." -ForegroundColor Yellow
@@ -185,7 +185,6 @@ New-Item -ItemType Directory -Path $portableStage | Out-Null
 Copy-Item -Path (Join-Path $publishDir "*") -Destination $portableStage -Recurse -Force
 if (Test-Path (Join-Path $ScriptDir "LICENSE")) { Copy-Item (Join-Path $ScriptDir "LICENSE") $portableStage -Force }
 if (Test-Path (Join-Path $ScriptDir "THIRD-PARTY-NOTICES.md")) { Copy-Item (Join-Path $ScriptDir "THIRD-PARTY-NOTICES.md") $portableStage -Force }
-Copy-Item -Path (Join-Path $ScriptDir "atmosphere") -Destination (Join-Path $portableStage "atmosphere") -Recurse -Force
 $portableBridgeDest = Join-Path $portableStage "bridge"
 New-Item -ItemType Directory -Path $portableBridgeDest -Force | Out-Null
 Copy-Item -Path $sourceBridge -Destination (Join-Path $portableBridgeDest "SkyWeaveWeatherBridge") -Recurse -Force

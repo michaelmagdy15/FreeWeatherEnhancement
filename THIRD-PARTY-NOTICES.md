@@ -12,8 +12,8 @@ This project stands on the work of independent flight simulator developers, atmo
 - **Repository:** https://github.com/tomwhoca/AtmosphereMod
 - **License:** AtmosphereMod Freeware Licence v1.0 (`Copyright (c) 2026 tomwhoca. All rights reserved.`)
 - **Full Attribution:** All AtmosphereMod shader patches (`AtmosphereMod.addon64`, DXIL cloud lighting / silver-linings / fly-through in-cloud visibility / boundary-layer haze / METAR 32-slice anchoring / twilight Chappuis ozone / varied cloud tops), the AtmosphereMod EFB companion app, and `tunables.ini` architecture are created by **tomwhoca**.
-- **License Notice:** AtmosphereMod is governed by its own freeware license in [`atmosphere/LICENSE`](atmosphere/LICENSE) and [`atmosphere/THIRD-PARTY-NOTICES.txt`](atmosphere/THIRD-PARTY-NOTICES.txt), not the MIT license. Section 2(a) restricts public redistribution without tomwhoca's prior written permission. SkyWeave is an independent community project and is not affiliated with or endorsed by tomwhoca.
-- **Support AtmosphereMod directly:** Visit [github.com/tomwhoca/AtmosphereMod](https://github.com/tomwhoca/AtmosphereMod) for official releases, issue tracking, and author support links.
+- **License & Non-Bundling Notice:** SkyWeave **does NOT bundle or redistribute** AtmosphereMod binaries or shader files. AtmosphereMod is governed by its own freeware license ([github.com/tomwhoca/AtmosphereMod](https://github.com/tomwhoca/AtmosphereMod), Section 2(a) prohibits public redistribution without tomwhoca's prior written permission). SkyWeave integrates with AtmosphereMod strictly through its public SimConnect CommBus / `tunables.ini` interface and downloads official releases directly from `tomwhoca/AtmosphereMod/releases` only when triggered by the user. SkyWeave is not affiliated with or endorsed by tomwhoca.
+- **Support AtmosphereMod directly:** Visit [github.com/tomwhoca/AtmosphereMod/releases](https://github.com/tomwhoca/AtmosphereMod/releases) for official releases, issue tracking, and author support links.
 
 ### ReShade & ReShade Add-on API
 - **Creator:** **Patrick Mours (crosire)**
@@ -42,8 +42,8 @@ This project stands on the work of independent flight simulator developers, atmo
 - **CommunityToolkit.Mvvm (`CommunityToolkit.Mvvm` 8.4.2):** Created by **.NET Foundation & Microsoft** — https://github.com/CommunityToolkit/dotnet (MIT License)
 - **.NET 8 Desktop Runtime & ASP.NET Core:** **Microsoft Corporation & .NET Foundation** (MIT License)
 - **Microsoft Flight Simulator 2024 SimConnect SDK & MSFS SDK:** **Microsoft Corporation / Asobo Studio** — used under the Microsoft Flight Simulator SDK License Terms
-- **Microsoft DirectX Shader Compiler (DXC 1.8.2502):** University of Illinois/NCSA Open Source License / LLVM Release License (referenced in `atmosphere/THIRD-PARTY-NOTICES.txt`)
-- **Python Embeddable Package (`python-3.14.9-embed-amd64`):** Python Software Foundation License (referenced in `atmosphere/THIRD-PARTY-NOTICES.txt`)
+- **Microsoft DirectX Shader Compiler (DXC 1.8.2502):** University of Illinois/NCSA Open Source License / LLVM Release License (included within tomwhoca's separate official AtmosphereMod package, not bundled by SkyWeave)
+- **Python Embeddable Package (`python-3.14.9-embed-amd64`):** Python Software Foundation License (included within tomwhoca's separate official AtmosphereMod package, not bundled by SkyWeave)
 
 ---
 

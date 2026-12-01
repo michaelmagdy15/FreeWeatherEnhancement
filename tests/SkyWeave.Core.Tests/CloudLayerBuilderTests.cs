@@ -167,4 +167,61 @@ public class CloudLayerBuilderTests
 
         Assert.Equal(3, smoothed.Count);
     }
+
+    [Fact]
+    public void BuildCloudLayers_HighHumidityNearSurfacePressureLevel_DoesNotCreateRunwayFogBelowMetarCloudBase()
+    {
+        var metar = new MetarData
+        {
+            StationId = "KSFO",
+            RawText = "METAR KSFO 011356Z 35013KT 10SM FEW008 BKN030 BKN090 13/12 A2962 RMK AO2 SLP030 T01330117",
+            VisibilityMeters = 16093,
+            Clouds = new List<MetarCloud>
+            {
+                new() { Coverage = "FEW", BaseFeet = 800, Type = "FEW" },
+                new() { Coverage = "BKN", BaseFeet = 3000, Type = "BKN" },
+                new() { Coverage = "BKN", BaseFeet = 9000, Type = "BKN" }
+            }
+        };
+
+        var windsAloft = new WindsAloftData
+        {
+            PressureLevels = new List<PressureLevelData>
+            {
+                new() { PressureHpa = 1000, AltitudeMeters = 26, AltitudeFeet = 26 / WeatherUnits.FeetToMeters, CloudCoverPercent = 80, RelativeHumidity = 92 },
+                new() { PressureHpa = 500, AltitudeMeters = 5500, AltitudeFeet = 5500 / WeatherUnits.FeetToMeters, CloudCoverPercent = 50, RelativeHumidity = 65 }
+            }
+        };
+
+        var layers = _builder.BuildCloudLayers(metar, windsAloft, stationElevationFeet: 13);
+
+        Assert.True(layers.All(l => l.BaseFeetAgl >= 750));
+        Assert.Equal(800, layers.First().BaseFeetAgl);
+        Assert.Equal(CloudType.FEW, layers.First().Type);
+        Assert.Contains(layers, l => l.BaseMeters >= 4500);
+    }
+
+    [Fact]
+    public void BuildCloudLayers_NoMetarCloudsAndGoodVisibility_BlocksGroundHuggingModelCloud()
+    {
+        var metar = new MetarData
+        {
+            StationId = "KSFO",
+            RawText = "METAR KSFO 011356Z 35013KT 10SM 13/12 A2962",
+            VisibilityMeters = 16093
+        };
+
+        var windsAloft = new WindsAloftData
+        {
+            PressureLevels = new List<PressureLevelData>
+            {
+                new() { PressureHpa = 1000, AltitudeMeters = 26, AltitudeFeet = 26 / WeatherUnits.FeetToMeters, CloudCoverPercent = 5, RelativeHumidity = 95 }
+            }
+        };
+
+        var layers = _builder.BuildCloudLayers(metar, windsAloft, stationElevationFeet: 13);
+
+        Assert.True(layers.All(l => l.BaseMeters >= 13 * WeatherUnits.FeetToMeters + 150.0));
+        Assert.Empty(layers);
+    }
 }

@@ -25,6 +25,12 @@ public partial class AtmosphereStudioViewModel : ViewModelBase
     private string _statusDetails = string.Empty;
 
     [ObservableProperty]
+    private bool _isDownloading;
+
+    [ObservableProperty]
+    private string _deployButtonText = "Download Official Mod";
+
+    [ObservableProperty]
     private bool _enabled = true;
 
     [ObservableProperty]
@@ -133,10 +139,10 @@ public partial class AtmosphereStudioViewModel : ViewModelBase
         try
         {
             IsInstalled = _service.IsInstalled(out var shaderCount, out var hasBinary);
-            StatusBadge = IsInstalled ? $"INSTALLED (v{SkyWeaveVersion.AtmosphereModVersion})" : "NOT DEPLOYED";
+            StatusBadge = IsInstalled ? $"INSTALLED (v{SkyWeaveVersion.AtmosphereModVersion})" : "NOT INSTALLED";
             StatusDetails = IsInstalled
-                ? $"Shaders: {shaderCount} | Addon64: {(hasBinary ? "Present" : "Missing")}"
-                : "Click Deploy AtmosphereMod to install optical shaders into Community folder.";
+                ? $"Shaders: {shaderCount} | Addon64: {(hasBinary ? "Present" : "Missing")} — Official AtmosphereMod by tomwhoca"
+                : "AtmosphereMod is downloaded directly from tomwhoca's official GitHub release (not bundled).";
 
             var t = _service.LoadTunables();
             Enabled = t.Enabled;
@@ -327,12 +333,44 @@ public partial class AtmosphereStudioViewModel : ViewModelBase
         _main.AppendLog($"[AtmosphereMod] Applied visual preset '{presetId ?? "realistic"}' and synced over CommBus.");
     }
 
-    [RelayCommand]
-    private void Deploy()
+    [RelayCommand(CanExecute = nameof(CanDeploy))]
+    private async Task DeployAsync()
     {
-        _service.DeployBundledAtmosphereMod(out var msg);
-        _main.AppendLog($"[AtmosphereMod] {msg}");
-        RefreshStatus();
+        IsDownloading = true;
+        DeployButtonText = "Downloading...";
+        DeployCommand.NotifyCanExecuteChanged();
+        try
+        {
+            var progress = new Progress<string>(msg => StatusDetails = msg);
+            var result = await _service.DownloadAndInstallOfficialAsync(launchInstaller: true, progress: progress);
+            _main.AppendLog($"[AtmosphereMod] {result.StatusMessage}");
+            if (!result.Success)
+            {
+                StatusDetails = result.StatusMessage;
+            }
+        }
+        finally
+        {
+            IsDownloading = false;
+            DeployButtonText = "Download Official Mod";
+            DeployCommand.NotifyCanExecuteChanged();
+            RefreshStatus();
+        }
+    }
+
+    private bool CanDeploy() => !IsDownloading;
+
+    [RelayCommand]
+    private void OpenOfficialReleases()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(AtmosphereModService.OfficialReleasesPageUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _main.AppendLog($"[AtmosphereMod] Could not open official releases page: {ex.Message}");
+        }
     }
 
     [RelayCommand]

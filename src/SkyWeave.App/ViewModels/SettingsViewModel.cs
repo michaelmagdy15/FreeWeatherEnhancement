@@ -275,12 +275,12 @@ public partial class SettingsViewModel : ViewModelBase
             }
             else if (installed || hasAddon)
             {
-                AtmosphereModStatusText = $"Bundled v{ver} Ready (CommBus + tunables.ini active)";
+                AtmosphereModStatusText = $"Official v{ver} Ready (CommBus + tunables.ini active)";
                 AtmosphereModStatusColor = "#38BDF8";
             }
             else
             {
-                AtmosphereModStatusText = $"Not Installed — Click 'Install / Patch' to deploy v{ver}";
+                AtmosphereModStatusText = $"Not Installed — Download official v{ver} from tomwhoca/AtmosphereMod";
                 AtmosphereModStatusColor = "#F59E0B";
             }
 
@@ -298,12 +298,12 @@ public partial class SettingsViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    public void DeployAtmosphereMod()
+    public async Task DeployAtmosphereModAsync()
     {
         var svc = _main.WeatherEngine.AtmosphereMod;
-        svc.DeployBundledAtmosphereMod(out var msg);
+        var result = await svc.DownloadAndInstallOfficialAsync(launchInstaller: true);
         RefreshAtmosphereModStatus();
-        _main.AppendLog($"[AtmosphereMod] {msg}");
+        _main.AppendLog($"[AtmosphereMod] {result.StatusMessage}");
     }
 
     [RelayCommand]

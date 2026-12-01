@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using SkyWeave.Core.Models;
 
 namespace SkyWeave.Core.Services;
@@ -691,15 +695,42 @@ public static class AtmosphereModCalculator
 }
 
 /// <summary>
-/// Manages %LOCALAPPDATA%\AtmosphereMod\tunables.ini, bundled shader patcher assets,
+/// Metadata describing an official AtmosphereMod GitHub release ZIP asset from tomwhoca/AtmosphereMod.
+/// </summary>
+public sealed record OfficialAtmosphereReleaseInfo(
+    string TagName,
+    string AssetName,
+    string DownloadUrl,
+    string ReleasePageUrl,
+    long SizeBytes);
+
+/// <summary>
+/// Outcome of downloading and launching an official AtmosphereMod release from GitHub.
+/// </summary>
+public sealed record AtmosphereDownloadResult(
+    bool Success,
+    string StatusMessage,
+    string? InstalledTag = null,
+    string? ExtractedRootDirectory = null,
+    string? InstallerScriptPath = null,
+    bool LaunchedInstaller = false);
+
+/// <summary>
+/// Manages %LOCALAPPDATA%\AtmosphereMod\tunables.ini, official GitHub release downloads,
 /// and SimConnect CommBus messages for AtmosphereMod.
 /// </summary>
 public class AtmosphereModService
 {
+    public const string OfficialRepositoryUrl = "https://github.com/tomwhoca/AtmosphereMod";
+    public const string OfficialReleasesPageUrl = "https://github.com/tomwhoca/AtmosphereMod/releases/latest";
+    public const string OfficialReleasesApiUrl = "https://api.github.com/repos/tomwhoca/AtmosphereMod/releases/latest";
+
     public const string MetarCommBusEvent = "AtmosphereMod.Metar";
     public const string SettingsCommBusEvent = "AtmosphereMod.Settings";
     public const string StateCommBusEvent = "AtmosphereMod.State";
     public const string RequestCommBusEvent = "AtmosphereMod.Request";
+
+    private static readonly HttpClient SharedHttpClient = CreateDefaultHttpClient();
 
     private readonly string _dataFolder;
     private readonly string _tunablesPath;
@@ -711,6 +742,14 @@ public class AtmosphereModService
     public bool AutoSeasonalEnabled { get; set; } = true;
     public AtmosphereSeason ActiveSeason { get; private set; } = AtmosphereSeason.Spring;
     public AtmosphereTimeOfDay ActiveTimeOfDay { get; private set; } = AtmosphereTimeOfDay.Daytime;
+
+    private static HttpClient CreateDefaultHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"SkyWeave/{SkyWeaveVersion.Current}");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        return client;
+    }
 
     public AtmosphereModService(string? customDataFolder = null)
     {
@@ -742,9 +781,7 @@ public class AtmosphereModService
                 compiledShaderCount += Directory.GetFiles(_dataFolder, "*.cso", SearchOption.TopDirectoryOnly).Length;
             }
 
-            var bundledAddon = FindBundledAssetPath("AtmosphereMod.addon64");
-            hasAddonBinary = (bundledAddon != null && File.Exists(bundledAddon)) ||
-                             File.Exists(Path.Combine(_dataFolder, "AtmosphereMod.addon64")) ||
+            hasAddonBinary = File.Exists(Path.Combine(_dataFolder, "AtmosphereMod.addon64")) ||
                              File.Exists(Path.Combine(_dataFolder, "install.json"));
             return File.Exists(_tunablesPath) && (compiledShaderCount > 0 || hasAddonBinary);
         }
@@ -755,8 +792,8 @@ public class AtmosphereModService
     }
 
     /// <summary>
-    /// Ensures %LOCALAPPDATA%\AtmosphereMod\tunables.ini exists (seeding from bundled defaults if missing)
-    /// and loads all T0..T15 and C0..C34 values.
+    /// Ensures %LOCALAPPDATA%\AtmosphereMod\tunables.ini exists (seeding defaults if missing)
+    /// and loads all T0..T16 and C0..C37 values.
     /// </summary>
     public AtmosphereModTunables LoadTunables()
     {
@@ -768,17 +805,9 @@ public class AtmosphereModService
 
             if (!File.Exists(_tunablesPath))
             {
-                var bundledDefaults = FindBundledAssetPath("tunables.defaults.ini");
-                if (bundledDefaults != null && File.Exists(bundledDefaults))
-                {
-                    File.Copy(bundledDefaults, _tunablesPath, overwrite: false);
-                }
-                else
-                {
-                    SaveTunables(tunables);
-                    CurrentTunables = tunables;
-                    return tunables;
-                }
+                SaveTunables(tunables);
+                CurrentTunables = tunables;
+                return tunables;
             }
 
             foreach (var rawLine in File.ReadAllLines(_tunablesPath))
@@ -831,15 +860,6 @@ public class AtmosphereModService
         try
         {
             Directory.CreateDirectory(_dataFolder);
-
-            if (!File.Exists(_tunablesPath))
-            {
-                var bundledDefaults = FindBundledAssetPath("tunables.defaults.ini");
-                if (bundledDefaults != null && File.Exists(bundledDefaults))
-                {
-                    File.Copy(bundledDefaults, _tunablesPath, overwrite: true);
-                }
-            }
 
             if (File.Exists(_tunablesPath))
             {
@@ -945,96 +965,319 @@ public class AtmosphereModService
     public static string BuildSettingsReloadCommandJson() => "{\"reload\":true}";
 
     /// <summary>
-    /// Deploys the bundled AtmosphereMod defaults and optionally runs the bundled Python DXIL shader patcher
-    /// + Reshade addon installer if available on the user's system.
+    /// Validates that a GitHub release or CDN download URL points exclusively over HTTPS
+    /// to tomwhoca/AtmosphereMod on GitHub or a GitHub release-asset host.
     /// </summary>
-    public bool DeployBundledAtmosphereMod(out string statusMessage)
+    public static bool IsTrustedOfficialDownloadUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string host = uri.Host;
+        if (string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return uri.AbsolutePath.StartsWith("/tomwhoca/AtmosphereMod/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.Equals(host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(host, "release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Parses the GitHub Releases API JSON payload from tomwhoca/AtmosphereMod/releases/latest
+    /// and selects the primary ZIP release asset.
+    /// </summary>
+    public static OfficialAtmosphereReleaseInfo? ParseLatestReleaseJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+
+            string tagName = root.TryGetProperty("tag_name", out var tagEl) && tagEl.ValueKind == JsonValueKind.String
+                ? (tagEl.GetString() ?? string.Empty).Trim()
+                : string.Empty;
+            if (string.IsNullOrWhiteSpace(tagName))
+                return null;
+
+            string htmlUrl = root.TryGetProperty("html_url", out var htmlEl) && htmlEl.ValueKind == JsonValueKind.String
+                ? (htmlEl.GetString() ?? OfficialReleasesPageUrl)
+                : OfficialReleasesPageUrl;
+
+            if (!root.TryGetProperty("assets", out var assetsEl) || assetsEl.ValueKind != JsonValueKind.Array)
+                return null;
+
+            OfficialAtmosphereReleaseInfo? preferred = null;
+            OfficialAtmosphereReleaseInfo? fallbackZip = null;
+
+            foreach (var asset in assetsEl.EnumerateArray())
+            {
+                if (asset.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                string? name = asset.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String
+                    ? nameEl.GetString()
+                    : null;
+                string? downloadUrl = asset.TryGetProperty("browser_download_url", out var urlEl) && urlEl.ValueKind == JsonValueKind.String
+                    ? urlEl.GetString()
+                    : null;
+                long size = asset.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var parsedSize)
+                    ? parsedSize
+                    : 0;
+
+                if (string.IsNullOrWhiteSpace(name) ||
+                    !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                    !IsTrustedOfficialDownloadUrl(downloadUrl))
+                {
+                    continue;
+                }
+
+                var candidate = new OfficialAtmosphereReleaseInfo(tagName, name, downloadUrl!, htmlUrl, size);
+                if (name.StartsWith("AtmosphereMod", StringComparison.OrdinalIgnoreCase))
+                {
+                    preferred ??= candidate;
+                    break;
+                }
+
+                fallbackZip ??= candidate;
+            }
+
+            return preferred ?? fallbackZip;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Extracts a ZIP archive into <paramref name="destinationDirectory"/> while blocking path traversal (Zip Slip).
+    /// </summary>
+    public static void ExtractZipSafely(string zipPath, string destinationDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(zipPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+
+        Directory.CreateDirectory(destinationDirectory);
+        string destRoot = Path.GetFullPath(destinationDirectory);
+        if (!destRoot.EndsWith(Path.DirectorySeparatorChar))
+            destRoot += Path.DirectorySeparatorChar;
+
+        using var archive = ZipFile.OpenRead(zipPath);
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.FullName))
+                continue;
+
+            string fullDest = Path.GetFullPath(Path.Combine(destRoot, entry.FullName));
+            if (!fullDest.StartsWith(destRoot, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(fullDest + Path.DirectorySeparatorChar, destRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"Blocked unsafe zip entry path: {entry.FullName}");
+            }
+
+            if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\') || string.IsNullOrEmpty(entry.Name))
+            {
+                Directory.CreateDirectory(fullDest);
+                continue;
+            }
+
+            string? parentDir = Path.GetDirectoryName(fullDest);
+            if (!string.IsNullOrEmpty(parentDir))
+                Directory.CreateDirectory(parentDir);
+
+            entry.ExtractToFile(fullDest, overwrite: true);
+        }
+    }
+
+    /// <summary>
+    /// Downloads the latest official AtmosphereMod release directly from tomwhoca's GitHub repository,
+    /// extracts it under %LOCALAPPDATA%\AtmosphereMod\OfficialRelease, seeds tunables.ini if missing,
+    /// and optionally launches tomwhoca's official Install AtmosphereMod.cmd installer.
+    /// </summary>
+    public async Task<AtmosphereDownloadResult> DownloadAndInstallOfficialAsync(
+        HttpClient? httpClient = null,
+        bool launchInstaller = true,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         try
         {
             Directory.CreateDirectory(_dataFolder);
-
-            var defaultsIni = FindBundledAssetPath("tunables.defaults.ini")
-                ?? FindBundledAssetPath("tunables.default.ini")
-                ?? FindBundledAssetPath("tunables.ini");
-            if (defaultsIni != null && File.Exists(defaultsIni) && !File.Exists(_tunablesPath))
-            {
-                File.Copy(defaultsIni, _tunablesPath, overwrite: false);
-            }
-            else if (!File.Exists(_tunablesPath))
+            if (!File.Exists(_tunablesPath))
             {
                 SaveTunables(CurrentTunables);
             }
 
-            var addonSrc = FindBundledAssetPath("AtmosphereMod.addon64");
-            string addonNote = "tunables.ini initialized";
-            if (addonSrc != null && File.Exists(addonSrc))
+            var client = httpClient ?? SharedHttpClient;
+            progress?.Report("Checking latest official AtmosphereMod release on GitHub...");
+
+            using var metaRequest = new HttpRequestMessage(HttpMethod.Get, OfficialReleasesApiUrl);
+            metaRequest.Headers.UserAgent.TryParseAdd($"SkyWeave/{SkyWeaveVersion.Current}");
+            metaRequest.Headers.Accept.TryParseAdd("application/vnd.github+json");
+
+            using var metaResponse = await client.SendAsync(metaRequest, cancellationToken).ConfigureAwait(false);
+            if (!metaResponse.IsSuccessStatusCode)
             {
-                var addonDest = Path.Combine(_dataFolder, "AtmosphereMod.addon64");
-                File.Copy(addonSrc, addonDest, overwrite: true);
-                addonNote = $"AtmosphereMod {SkyWeaveVersion.AtmosphereModVersion} staged in {_dataFolder}";
+                return new AtmosphereDownloadResult(
+                    false,
+                    $"Could not fetch official AtmosphereMod release metadata (HTTP {(int)metaResponse.StatusCode}). Download manually from {OfficialReleasesPageUrl}");
             }
 
-            var installCmd = FindBundledAssetPath("Install AtmosphereMod.cmd");
-            if (installCmd != null && File.Exists(installCmd))
+            string releaseJson = await metaResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var release = ParseLatestReleaseJson(releaseJson);
+            if (release == null)
+            {
+                return new AtmosphereDownloadResult(
+                    false,
+                    $"Could not fetch official AtmosphereMod release metadata. Download manually from {OfficialReleasesPageUrl}");
+            }
+
+            string releaseStageRoot = Path.Combine(_dataFolder, "OfficialRelease");
+            Directory.CreateDirectory(releaseStageRoot);
+
+            string safeAssetName = SanitizePathSegment(release.AssetName, "AtmosphereMod.zip");
+            string safeTag = SanitizePathSegment(release.TagName, "latest");
+            string zipPath = Path.Combine(releaseStageRoot, safeAssetName);
+            string tempZipPath = zipPath + ".downloading";
+            string extractDir = Path.Combine(releaseStageRoot, safeTag);
+
+            progress?.Report($"Downloading {release.AssetName} ({release.TagName}) from tomwhoca/AtmosphereMod...");
+
+            using (var downloadRequest = new HttpRequestMessage(HttpMethod.Get, release.DownloadUrl))
+            {
+                downloadRequest.Headers.UserAgent.TryParseAdd($"SkyWeave/{SkyWeaveVersion.Current}");
+                using var downloadResponse = await client.SendAsync(downloadRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                if (!downloadResponse.IsSuccessStatusCode)
+                {
+                    return new AtmosphereDownloadResult(
+                        false,
+                        $"Failed to download {release.AssetName} (HTTP {(int)downloadResponse.StatusCode}). Download manually from {release.ReleasePageUrl}");
+                }
+
+                await using (var remoteStream = await downloadResponse.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
+                await using (var fileStream = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    await remoteStream.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            var tempInfo = new FileInfo(tempZipPath);
+            if (!tempInfo.Exists || tempInfo.Length <= 0)
+            {
+                try { File.Delete(tempZipPath); } catch { }
+                return new AtmosphereDownloadResult(
+                    false,
+                    $"Downloaded empty AtmosphereMod archive. Download manually from {release.ReleasePageUrl}");
+            }
+
+            File.Move(tempZipPath, zipPath, overwrite: true);
+
+            progress?.Report($"Extracting {release.AssetName} safely...");
+            if (Directory.Exists(extractDir))
+                Directory.Delete(extractDir, recursive: true);
+
+            ExtractZipSafely(zipPath, extractDir);
+
+            string? installerCmd = Directory.EnumerateFiles(extractDir, "Install AtmosphereMod.cmd", SearchOption.AllDirectories)
+                .FirstOrDefault();
+
+            string? extractedTunables = Directory.EnumerateFiles(extractDir, "tunables.ini", SearchOption.AllDirectories)
+                .FirstOrDefault();
+            if (extractedTunables != null && IsDefaultGeneratedTunablesOnly())
+            {
+                File.Copy(extractedTunables, _tunablesPath, overwrite: true);
+                LoadTunables();
+            }
+
+            bool launched = false;
+            if (launchInstaller && installerCmd != null && File.Exists(installerCmd))
             {
                 try
                 {
                     Process.Start(new ProcessStartInfo
                     {
                         FileName = "cmd.exe",
-                        Arguments = $"/c \"\"{installCmd}\"\"",
-                        WorkingDirectory = Path.GetDirectoryName(installCmd) ?? _dataFolder,
+                        Arguments = $"/c \"\"{installerCmd}\"\"",
+                        WorkingDirectory = Path.GetDirectoryName(installerCmd) ?? extractDir,
                         UseShellExecute = true
                     });
-                    addonNote += $"; launched AtmosphereMod {SkyWeaveVersion.AtmosphereModVersion} shader patcher";
+                    launched = true;
                 }
                 catch
                 {
-                    // Non-fatal if interactive console cannot be launched (e.g. headless test)
+                    launched = false;
                 }
             }
 
-            statusMessage = $"AtmosphereMod {SkyWeaveVersion.AtmosphereModVersion} ready ({addonNote}). Live METAR haze, Fortuin-Kelder ozone & cloud anchoring active.";
-            return true;
+            string summary = launched
+                ? $"Downloaded official AtmosphereMod {release.TagName} from tomwhoca/AtmosphereMod and launched installer."
+                : $"Downloaded official AtmosphereMod {release.TagName} from tomwhoca/AtmosphereMod to {extractDir}.";
+
+            return new AtmosphereDownloadResult(
+                true,
+                summary,
+                release.TagName,
+                extractDir,
+                installerCmd,
+                launched);
+        }
+        catch (OperationCanceledException)
+        {
+            return new AtmosphereDownloadResult(false, "AtmosphereMod download was canceled.");
         }
         catch (Exception ex)
         {
-            statusMessage = $"AtmosphereMod deployment failed: {ex.Message}";
+            return new AtmosphereDownloadResult(
+                false,
+                $"AtmosphereMod download failed: {ex.Message}. Manual download: {OfficialReleasesPageUrl}");
+        }
+    }
+
+    private bool IsDefaultGeneratedTunablesOnly()
+    {
+        try
+        {
+            if (!File.Exists(_tunablesPath))
+                return true;
+
+            string firstLine = File.ReadLines(_tunablesPath).FirstOrDefault() ?? string.Empty;
+            return firstLine.StartsWith("# AtmosphereMod + SkyWeave Tunables Configuration", StringComparison.Ordinal);
+        }
+        catch
+        {
             return false;
         }
     }
 
-    public static string? FindBundledAssetPath(string fileName)
+    private static string SanitizePathSegment(string input, string fallback)
     {
-        string baseDir = AppContext.BaseDirectory;
-        string[] candidates =
-        [
-            Path.Combine(baseDir, "atmosphere", fileName),
-            Path.Combine(baseDir, "atmosphere", "payload", fileName),
-            Path.Combine(baseDir, "atmosphere", "shaders", fileName),
-            Path.Combine(baseDir, "atmosphere", "tools", fileName),
-            Path.Combine(baseDir, "..", "..", "..", "..", "atmosphere", fileName),
-            Path.Combine(baseDir, "..", "..", "..", "..", "atmosphere", "payload", fileName),
-            Path.Combine(baseDir, "..", "..", "..", "..", "atmosphere", "shaders", fileName),
-            Path.Combine(baseDir, "..", "..", "..", "..", "atmosphere", "tools", fileName)
-        ];
+        if (string.IsNullOrWhiteSpace(input))
+            return fallback;
 
-        foreach (var candidate in candidates)
+        string leaf = Path.GetFileName(input.Trim());
+        if (string.IsNullOrWhiteSpace(leaf) || leaf is "." or "..")
+            return fallback;
+
+        char[] invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(leaf.Length);
+        foreach (char c in leaf)
         {
-            try
-            {
-                string full = Path.GetFullPath(candidate);
-                if (File.Exists(full))
-                    return full;
-            }
-            catch
-            {
-                // Ignore invalid paths
-            }
+            sb.Append(Array.IndexOf(invalid, c) >= 0 ? '_' : c);
         }
 
-        return null;
+        string clean = sb.ToString().Trim();
+        return string.IsNullOrWhiteSpace(clean) || clean is "." or ".." ? fallback : clean;
     }
 
     public List<SeasonalAtmosphereSlot> LoadSeasonalPresets()

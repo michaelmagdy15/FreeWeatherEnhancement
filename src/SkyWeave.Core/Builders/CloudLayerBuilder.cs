@@ -88,11 +88,27 @@ public class CloudLayerBuilder
             });
         }
 
+        double? lowestObservedCloudBaseMsl = (metar?.Clouds != null && metar.Clouds.Count > 0)
+            ? Math.Max(0, (stationElevationFeet + metar.Clouds.Min(c => c.BaseFeet)) * FEET_TO_METERS)
+            : null;
+
+        double minModelCloudBaseMsl = Math.Max(0, elevationMeters);
+        if (lowestObservedCloudBaseMsl.HasValue)
+        {
+            minModelCloudBaseMsl = Math.Max(minModelCloudBaseMsl, lowestObservedCloudBaseMsl.Value);
+        }
+        else if (!isFog)
+        {
+            // Without reported fog or low visibility, never let a near-surface model level (e.g. 1000 hPa)
+            // synthesize a ground-hugging cloud deck on the runway.
+            minModelCloudBaseMsl = Math.Max(minModelCloudBaseMsl, elevationMeters + 150.0);
+        }
+
         if (windsAloft?.PressureLevels != null)
         {
             foreach (var level in windsAloft.PressureLevels)
             {
-                if (level.AltitudeMeters <= elevationMeters) continue;
+                if (level.AltitudeMeters < minModelCloudBaseMsl) continue;
                 // If METAR is explicitly clear at surface, do not create low-altitude clouds below 10,000 ft (3000m)
                 if (isClearAtSurface && level.AltitudeMeters - elevationMeters < 3000)
                     continue;
@@ -103,8 +119,9 @@ public class CloudLayerBuilder
                     var existingLayer = FindOverlappingLayer(layers, level.AltitudeMeters);
                     if (existingLayer == null)
                     {
-                        var botM = Math.Max(Math.Max(0, elevationMeters), level.AltitudeMeters - halfThickM);
+                        var botM = Math.Max(minModelCloudBaseMsl, level.AltitudeMeters - halfThickM);
                         var topM = level.AltitudeMeters + halfThickM;
+                        if (topM <= botM + 10.0) continue;
                         layers.Add(new CloudLayer
                         {
                             BaseMeters = botM,
@@ -124,8 +141,9 @@ public class CloudLayerBuilder
                     var existingLayer = FindOverlappingLayer(layers, level.AltitudeMeters);
                     if (existingLayer == null)
                     {
-                        var botM = Math.Max(Math.Max(0, elevationMeters), level.AltitudeMeters - halfThickM);
+                        var botM = Math.Max(minModelCloudBaseMsl, level.AltitudeMeters - halfThickM);
                         var topM = level.AltitudeMeters + halfThickM;
+                        if (topM <= botM + 10.0) continue;
                         layers.Add(new CloudLayer
                         {
                             BaseMeters = botM,

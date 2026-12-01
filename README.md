@@ -139,7 +139,7 @@ SkyWeave features a dark flight deck glass interface built with native Windows 1
    - Continuous parameter sliders (Wind, Gusts, Temp, Dewpoint, QNH, Visibility, Turbulence, Icing, Convection) with synthetic METAR generation.
 
 6. **⚙️ SETTINGS & DIAGNOSTICS:**
-   - **Integrated AtmosphereMod 0.8.0 (Shaders & Optics) Control Center:** Live air-mass aerosol classification (`Continental`, `Haze`, `Smoke`, `Dust`, `VolcanicAsh`), Magnus relative humidity, Koschmieder boundary-layer extinction (`T1..T5`), Ångström exponent (`T10`), Fortuin & Kelder (1998) zonal ozone climatology (`T14`), METAR haze strength (`T16`), in-cloud core visibility (`C33`), cloud interior structure (`C34`), sun-facing cloud sides (`C36`), varied cloud tops (`C37`), 32-slice METAR cloud anchoring (`C20`), and 1-click deployment of the bundled `AtmosphereMod 0.8.0` DXIL shader patcher + `%LOCALAPPDATA%\AtmosphereMod\tunables.ini` synchronization.
+   - **Integrated AtmosphereMod 0.8.0 (Shaders & Optics) Control Center:** Live air-mass aerosol classification (`Continental`, `Haze`, `Smoke`, `Dust`, `VolcanicAsh`), Magnus relative humidity, Koschmieder boundary-layer extinction (`T1..T5`), Ångström exponent (`T10`), Fortuin & Kelder (1998) zonal ozone climatology (`T14`), METAR haze strength (`T16`), in-cloud core visibility (`C33`), cloud interior structure (`C34`), sun-facing cloud sides (`C36`), varied cloud tops (`C37`), 32-slice METAR cloud anchoring (`C20`), and 1-click in-app download of tomwhoca's official `AtmosphereMod` release directly from GitHub (not bundled) + `%LOCALAPPDATA%\AtmosphereMod\tunables.ini` synchronization.
    - Online ATC network integration toggles (**VATSIM**, **IVAO**, **SayIntentions.AI**).
    - Sky Anchor Corridor configuration (Climb-Out Hold up to 4,000 ft AGL, Arrival Hold within 30 NM, Final Freeze within 5 NM and <= 1,000 ft AGL).
    - ERA5 Historical Weather Replay time scrubber.
@@ -186,7 +186,7 @@ Flying on a laptop, on travel, or with spotty/weak Wi-Fi? SkyWeave's **Offline R
    - **Live Preset:** Select **Custom** (or the **SkyWeave** preset) in MSFS weather for full 2-tier Hermite-smoothed HRRR/ICON/GFS/ECMWF + METAR weather injection.
    - **SkyWeave Direct:** Keep **MSFS Live Weather ON** while running AtmosphereMod 0.8.0 regional METAR haze/cloud anchoring (`C20/T15`), lightning/CB towers, and 6-DOF motion physics.
    - **Atmosphere Only:** Keep existing sim or 3rd-party weather untouched while running custom AtmosphereMod optical shaders and seasonal×solar lighting presets.
-4. Click **AtmosphereMod v0.8.0 -> Deploy to Community** inside SkyWeave if you want the optical DXIL shader & cloud/haze anchoring upgrade.
+4. Click **AtmosphereMod v0.8.0 -> Download Official Mod** inside SkyWeave to download and run **tomwhoca**'s official release directly from GitHub (not bundled with SkyWeave) if you want the optical DXIL shader & cloud/haze anchoring upgrade.
 
 *For detailed guidance, see the [Beta Tester Quick-Start Guide](BETA_TESTING.md).*
 
