@@ -393,7 +393,7 @@ public partial class SettingsViewModel : ViewModelBase
             }
             else
             {
-                BridgeStatusText = $"Installed ({version}) — Update Available (v0.10.0)";
+                BridgeStatusText = $"Installed ({version}) — Update Available (v{SkyWeave.Core.SkyWeaveVersion.Current})";
                 BridgeStatusColor = "#F59E0B";
             }
         }

@@ -141,14 +141,50 @@
 
                         <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,4,0,6" Text="OPERATION MODE (3 WAYS TO FLY)" />
                         <WrapPanel Margin="0,0,0,6">
-                            <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="SkyWeaveDirect" Content="SkyWeave Direct" />
-                            <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="LivePreset" Content="Live Preset" />
-                            <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,0,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="AtmosphereOnly" Content="Atmosphere Only" />
+                            <Button Margin="0,0,6,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="SkyWeaveDirect" Content="SkyWeave Direct">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryActionButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Settings.OperationMode}" Value="SkyWeaveDirect">
+                                                <Setter Property="Background" Value="{StaticResource AccentSkySoftBrush}" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource AccentAmberBrush}" />
+                                                <Setter Property="Foreground" Value="{StaticResource AccentAmberBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Margin="0,0,6,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="LivePreset" Content="Live Preset">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryActionButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Settings.OperationMode}" Value="LivePreset">
+                                                <Setter Property="Background" Value="{StaticResource AccentSkySoftBrush}" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}" />
+                                                <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Margin="0,0,0,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="AtmosphereOnly" Content="Atmosphere Only">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryActionButton}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Settings.OperationMode}" Value="AtmosphereOnly">
+                                                <Setter Property="Background" Value="{StaticResource AccentSkySoftBrush}" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource AccentCyanBrush}" />
+                                                <Setter Property="Foreground" Value="{StaticResource AccentCyanBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                         </WrapPanel>
                         <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10">
-                            <Run Text="Active:" FontWeight="SemiBold" Foreground="{StaticResource AccentCyanBrush}" />
-                            <Run Text="{Binding Settings.OperationMode, Mode=OneWay}" Foreground="{StaticResource AccentCyanBrush}" />
-                            <Run Text="—" />
+                            <Run Text="Active:" FontWeight="SemiBold" Foreground="{StaticResource AccentAmberBrush}" />
+                            <Run Text="{Binding Settings.OperationMode, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <Run Text="|" />
                             <Run Text="{Binding Settings.OperationModeDescription, Mode=OneWay}" />
                         </TextBlock>
 
@@ -168,17 +204,34 @@
                                 <Button Style="{StaticResource SecondaryActionButton}" Padding="8,3" Command="{Binding Settings.ApplyMotionPresetCommand}" CommandParameter="Strong" Content="Strong" />
                             </WrapPanel>
                         </Grid>
-                        <TextBlock FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4">
-                            <Run Text="Preset:" /> <Run Text="{Binding Settings.MotionPresetName, Mode=OneWay}" Foreground="{StaticResource AccentCyanBrush}" />
-                            <Run Text="| Overall" /> <Run Text="{Binding Settings.MotionOverallPercent, StringFormat={}{0:F0}%}" />
-                            <Run Text="| Gusts" /> <Run Text="{Binding Settings.MotionGustsPercent, StringFormat={}{0:F0}%}" />
-                            <Run Text="| Thermals" /> <Run Text="{Binding Settings.MotionUpdraftsPercent, StringFormat={}{0:F0}%}" />
+                        <TextBlock FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,6">
+                            <Run Text="Preset:" /> <Run Text="{Binding Settings.MotionPresetName, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource AccentAmberBrush}" />
                         </TextBlock>
-                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionOverallPercent}" ToolTip="Overall Motion Strength (%)" Margin="0,0,0,4" />
-                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionGustsPercent}" ToolTip="Gust Sensitivity (%)" Margin="0,0,0,4" />
-                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionUpdraftsPercent}" ToolTip="Thermal &amp; Convective Updrafts (%)" Margin="0,0,0,4" />
-                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionTurbulencePercent}" ToolTip="Dryden Spectral Turbulence (%)" Margin="0,0,0,4" />
-                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionRotationPercent}" ToolTip="Pitch/Roll/Yaw Rotation Scale (%)" />
+                        <DockPanel Margin="0,0,0,2">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="Overall Strength" />
+                            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource MonoValueText}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" Text="{Binding Settings.MotionOverallPercent, StringFormat={}{0:F0}%}" />
+                        </DockPanel>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionOverallPercent}" Margin="0,0,0,6" />
+                        <DockPanel Margin="0,0,0,2">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="Gust Sensitivity" />
+                            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource MonoValueText}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" Text="{Binding Settings.MotionGustsPercent, StringFormat={}{0:F0}%}" />
+                        </DockPanel>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionGustsPercent}" Margin="0,0,0,6" />
+                        <DockPanel Margin="0,0,0,2">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="Solar Thermals &amp; Updrafts" />
+                            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource MonoValueText}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" Text="{Binding Settings.MotionUpdraftsPercent, StringFormat={}{0:F0}%}" />
+                        </DockPanel>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionUpdraftsPercent}" Margin="0,0,0,6" />
+                        <DockPanel Margin="0,0,0,2">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="Spectral Turbulence (CAT)" />
+                            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource MonoValueText}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" Text="{Binding Settings.MotionTurbulencePercent, StringFormat={}{0:F0}%}" />
+                        </DockPanel>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionTurbulencePercent}" Margin="0,0,0,6" />
+                        <DockPanel Margin="0,0,0,2">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="Pitch / Roll / Yaw Rotation Scale" />
+                            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource MonoValueText}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" Text="{Binding Settings.MotionRotationPercent, StringFormat={}{0:F0}%}" />
+                        </DockPanel>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionRotationPercent}" />
                     </StackPanel>
                 </Border>
             </Grid>

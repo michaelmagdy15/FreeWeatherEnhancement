@@ -33,6 +33,10 @@ public class WeatherInjector : IDisposable
     private AmbientWeatherData _lastSent;
     private double _lastSentCloudOktas;
     private string? _lastQueuedPresetXml;
+    private string? _lastBroadcastMetarJson;
+    private DateTime _lastAtmosphereBroadcastUtc;
+    private SkyWeaveOperationMode? _lastLoggedMode;
+    private bool _waitingForSimLogged;
     private bool _awaitingReadback;
     private volatile bool _bridgeSchemaVerified;
     public static volatile bool ExternalWorkerVerified;
@@ -49,6 +53,8 @@ public class WeatherInjector : IDisposable
     public event EventHandler<WeatherState>? WeatherInjected;
 
     public bool IsInjecting => _isInjecting;
+    /// <summary>True when WPR/JS-bridge preset injection is enabled (LivePreset mode).</summary>
+    public bool IsPresetInjectionEnabled => _weatherEngine.OperationMode == SkyWeaveOperationMode.LivePreset;
     /// <summary>True when the last injection was verified by sim readback.</summary>
     public bool LastInjectionVerified { get; private set; }
     public TimeSpan InjectionInterval { get; set; } = TimeSpan.FromSeconds(5);
@@ -64,6 +70,7 @@ public class WeatherInjector : IDisposable
 
         _weatherEngine.WprGenerated += OnWprGenerated;
         _weatherEngine.WeatherUpdated += OnEngineWeatherUpdated;
+        _weatherEngine.OperationModeChanged += OnOperationModeChanged;
         _simConnect.PositionUpdated += OnPositionUpdated;
         _simConnect.WeatherReadbackReceived += OnWeatherReadback;
         _simConnect.BridgeAckReceived += OnBridgeAckReceived;
@@ -72,6 +79,30 @@ public class WeatherInjector : IDisposable
         _simConnect.TrafficUpdated += OnTrafficUpdated;
         _simConnect.Disconnected += OnSimDisconnected;
         _simConnect.LogMessage += OnSimConnectLogMessage;
+    }
+
+    private void OnOperationModeChanged(object? sender, SkyWeaveOperationMode mode)
+    {
+        _lastQueuedPresetXml = null;
+        _lastBroadcastMetarJson = null;
+        _lastLoggedMode = null;
+
+        try
+        {
+            if (_simConnect.IsConnected)
+            {
+                var settingsJson = AtmosphereModService.BuildSettingsSetCommandJson(_weatherEngine.AtmosphereMod.CurrentTunables);
+                _simConnect.SendAtmosphereModSettings(settingsJson);
+            }
+        }
+        catch { }
+
+        InjectionStatus?.Invoke(this, $"Operation mode switched to {SkyWeaveOperationModeInfo.GetDisplayName(mode)}");
+
+        if (_isInjecting && _simConnect.IsConnected)
+        {
+            TriggerImmediateInjection();
+        }
     }
 
     private void OnAtmosphereModRequestReceived(object? sender, string requestJson)
@@ -147,7 +178,24 @@ public class WeatherInjector : IDisposable
         _isInjecting = true;
         LastInjectionVerified = false;
         _lastQueuedPresetXml = null;
-        InjectionStatus?.Invoke(this, "Injection started (in-sim JS bridge)");
+        _lastBroadcastMetarJson = null;
+        _lastLoggedMode = null;
+        _waitingForSimLogged = false;
+
+        try
+        {
+            var settingsJson = AtmosphereModService.BuildSettingsSetCommandJson(_weatherEngine.AtmosphereMod.CurrentTunables);
+            _simConnect.SendAtmosphereModSettings(settingsJson);
+        }
+        catch { }
+
+        var modeStartMsg = _weatherEngine.OperationMode switch
+        {
+            SkyWeaveOperationMode.SkyWeaveDirect => "Active in SkyWeave Direct mode (MSFS Live Weather preserved + AtmosphereMod anchoring + 6-DOF motion)",
+            SkyWeaveOperationMode.AtmosphereOnly => "Active in Atmosphere Only mode (sim weather preserved + AtmosphereMod optics)",
+            _ => "Injection started (Live Preset — in-sim JS bridge)"
+        };
+        InjectionStatus?.Invoke(this, modeStartMsg);
 
         _readbackTimer = new Timer(
             _ => { try { _simConnect.RequestWeatherReadback(); } catch { /* readback is best-effort */ } },
@@ -226,6 +274,43 @@ public class WeatherInjector : IDisposable
             return;
         }
 
+        var mode = _weatherEngine.OperationMode;
+        if (mode != SkyWeaveOperationMode.LivePreset)
+        {
+            // SkyWeaveDirect & AtmosphereOnly MUST preserve MSFS Live/3rd-party weather without WPR or preset overwrites.
+            _awaitingReadback = false;
+            try
+            {
+                var atmoMetarJson = AtmosphereModCalculator.FormatCommBusMetarJson(state);
+                var nowUtc = DateTime.UtcNow;
+                if (!string.Equals(atmoMetarJson, _lastBroadcastMetarJson, StringComparison.Ordinal) ||
+                    nowUtc - _lastAtmosphereBroadcastUtc >= TimeSpan.FromSeconds(30))
+                {
+                    _simConnect.SendAtmosphereModMetar(atmoMetarJson);
+                    _lastBroadcastMetarJson = atmoMetarJson;
+                    _lastAtmosphereBroadcastUtc = nowUtc;
+                }
+            }
+            catch
+            {
+                // Non-fatal if AtmosphereMod CommBus broadcast fails
+            }
+
+            _simConnect.RequestWeatherReadback();
+
+            if (_lastLoggedMode != mode)
+            {
+                _lastLoggedMode = mode;
+                var msg = mode == SkyWeaveOperationMode.SkyWeaveDirect
+                    ? "SkyWeave Direct active — MSFS Live Weather preserved; AtmosphereMod anchoring & 6-DOF motion active"
+                    : "Atmosphere Only active — simulator weather preserved; AtmosphereMod optical shaders active";
+                InjectionStatus?.Invoke(this, msg);
+            }
+            return;
+        }
+
+        _lastLoggedMode = mode;
+
         var maxOktas = state.CloudLayers.Any()
             ? state.CloudLayers.Max(c => c.CoveragePercent) * 8.0
             : 0.0;
@@ -288,6 +373,8 @@ public class WeatherInjector : IDisposable
         {
             var atmoMetarJson = AtmosphereModCalculator.FormatCommBusMetarJson(state);
             _simConnect.SendAtmosphereModMetar(atmoMetarJson);
+            _lastBroadcastMetarJson = atmoMetarJson;
+            _lastAtmosphereBroadcastUtc = DateTime.UtcNow;
         }
         catch
         {
@@ -436,22 +523,41 @@ public class WeatherInjector : IDisposable
     {
         try
         {
-            InjectionStatus?.Invoke(this, "Sim disconnected. Waiting 5s before reconnect loop...");
-            await Task.Delay(5_000);
+            int backoffSeconds = 3;
+            _waitingForSimLogged = false;
+            InjectionStatus?.Invoke(this, $"Sim disconnected. Waiting {backoffSeconds}s before reconnect...");
+            await Task.Delay(TimeSpan.FromSeconds(backoffSeconds));
 
             while (_reconnectEnabled && !_simConnect.IsConnected)
             {
-                try
+                if (!_simConnect.IsSimRunning())
                 {
-                    _simConnect.Connect();
+                    if (!_waitingForSimLogged)
+                    {
+                        _waitingForSimLogged = true;
+                        InjectionStatus?.Invoke(this, "Waiting for MSFS 2024 process to start...");
+                    }
                 }
-                catch { /* Ignore connect errors */ }
+                else
+                {
+                    _waitingForSimLogged = false;
+                    try
+                    {
+                        _simConnect.Connect();
+                    }
+                    catch { /* Ignore connect errors */ }
+                }
+
                 if (!_simConnect.IsConnected)
-                    await Task.Delay(10_000);
+                {
+                    backoffSeconds = Math.Min(15, backoffSeconds * 2);
+                    await Task.Delay(TimeSpan.FromSeconds(backoffSeconds));
+                }
             }
         }
         finally
         {
+            _waitingForSimLogged = false;
             Interlocked.Exchange(ref _isReconnecting, 0);
         }
     }
@@ -467,6 +573,7 @@ public class WeatherInjector : IDisposable
         _reconnectEnabled = false;
         _weatherEngine.WprGenerated -= OnWprGenerated;
         _weatherEngine.WeatherUpdated -= OnEngineWeatherUpdated;
+        _weatherEngine.OperationModeChanged -= OnOperationModeChanged;
         _simConnect.PositionUpdated -= OnPositionUpdated;
         _simConnect.WeatherReadbackReceived -= OnWeatherReadback;
         _simConnect.BridgeAckReceived -= OnBridgeAckReceived;

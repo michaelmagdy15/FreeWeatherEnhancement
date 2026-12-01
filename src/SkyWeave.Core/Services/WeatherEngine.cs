@@ -40,6 +40,7 @@ public class WeatherEngine : IDisposable
     public event EventHandler<string>? WprGenerated;
     public event EventHandler<string>? ErrorOccurred;
     public event EventHandler<PassiveWeatherData>? PassiveDataReceived;
+    public event EventHandler<SkyWeaveOperationMode>? OperationModeChanged;
 
     public string? LastError => _pipeline.LastError;
     public WeatherState? CurrentState => _smoothingPipeline.GetCurrentState();
@@ -564,7 +565,7 @@ public class WeatherEngine : IDisposable
         _lastLatitude = latitude;
         _lastLongitude = longitude;
         HasPositionFix = true;
-        _passiveMode = passive;
+        _passiveMode = passive || _operationMode != SkyWeaveOperationMode.LivePreset;
         _isRunning = true;
         _lastModelTime = DateTime.UtcNow;
 
@@ -578,7 +579,7 @@ public class WeatherEngine : IDisposable
     {
         if (_isRunning) return;
 
-        _passiveMode = passive;
+        _passiveMode = passive || _operationMode != SkyWeaveOperationMode.LivePreset;
         _isRunning = true;
         _lastModelTime = DateTime.UtcNow;
 
@@ -623,14 +624,25 @@ public class WeatherEngine : IDisposable
     public void SetPassiveMode(bool enabled)
     {
         _passiveMode = enabled;
-        _operationMode = enabled ? SkyWeaveOperationMode.AtmosphereOnly : SkyWeaveOperationMode.LivePreset;
+        var next = enabled ? SkyWeaveOperationMode.AtmosphereOnly : SkyWeaveOperationMode.LivePreset;
+        var changed = _operationMode != next;
+        _operationMode = next;
+        if (changed)
+        {
+            OperationModeChanged?.Invoke(this, _operationMode);
+        }
     }
 
     public void SetOperationMode(SkyWeaveOperationMode mode)
     {
+        var changed = _operationMode != mode;
         _operationMode = mode;
         _passiveMode = mode != SkyWeaveOperationMode.LivePreset;
         _atmosphereModService.ConfigureForOperationMode(mode);
+        if (changed)
+        {
+            OperationModeChanged?.Invoke(this, _operationMode);
+        }
     }
 
     public async Task<IReadOnlyList<TropicalCyclone>> RefreshActiveCyclonesAsync(CancellationToken ct = default)

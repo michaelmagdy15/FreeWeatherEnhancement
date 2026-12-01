@@ -138,6 +138,7 @@ public class SimConnectManager : IDisposable
     private bool _isConnected;
     private bool _disposed;
     private bool _definitionsRegistered;
+    private DateTime _connectAttemptStartedUtc;
 
     private AircraftPositionData _lastPosition;
     private bool _hasPosition;
@@ -168,6 +169,21 @@ public class SimConnectManager : IDisposable
     {
         get { lock (_stateLock) return _isConnected; }
     }
+
+    /// <summary>Simulator name reported by OnRecvOpen (e.g. KittyHawk / MSFS 2024).</summary>
+    public string? ConnectedSimName
+    {
+        get { lock (_stateLock) return _connectedSimName; }
+    }
+
+    /// <summary>Simulator version reported by OnRecvOpen.</summary>
+    public string? ConnectedSimVersion
+    {
+        get { lock (_stateLock) return _connectedSimVersion; }
+    }
+
+    private string? _connectedSimName;
+    private string? _connectedSimVersion;
 
     /// <summary>True only after a real position fix arrived from the sim. Never defaults.</summary>
     public bool HasPosition
@@ -238,12 +254,22 @@ public class SimConnectManager : IDisposable
     /// </summary>
     public bool Connect()
     {
+        bool shouldResetStale = false;
         lock (_stateLock)
         {
             if (_isConnected)
                 return true;
             if (_simConnect != null)
-                return true; // attempt already in progress
+            {
+                if (DateTime.UtcNow - _connectAttemptStartedUtc <= TimeSpan.FromSeconds(15))
+                    return true; // attempt already in progress
+                shouldResetStale = true;
+            }
+        }
+
+        if (shouldResetStale)
+        {
+            Teardown("Previous SimConnect handshake timed out", emitError: false);
         }
 
         if (!IsSimRunning())
@@ -272,6 +298,7 @@ public class SimConnectManager : IDisposable
             lock (_stateLock)
             {
                 _simConnect = simConnect;
+                _connectAttemptStartedUtc = DateTime.UtcNow;
             }
 
             StartPumpThread();
@@ -702,13 +729,19 @@ public class SimConnectManager : IDisposable
 
     private void OnSimConnectOpen(SimConnect sender, SIMCONNECT_RECV_OPEN data)
     {
+        var simName = data.szApplicationName?.Trim();
+        var simVersion = $"{data.dwApplicationVersionMajor}.{data.dwApplicationVersionMinor}.{data.dwApplicationBuildMajor}.{data.dwApplicationBuildMinor}";
+
         lock (_stateLock)
         {
             _isConnected = true;
+            _connectedSimName = string.IsNullOrWhiteSpace(simName) ? "MSFS" : simName;
+            _connectedSimVersion = simVersion;
         }
 
         RegisterDefinitionsAndRequests(sender);
         TrySubscribeCommBusAck(sender);
+        LogMessage?.Invoke(this, $"SimConnect opened: {ConnectedSimName} v{simVersion}");
         Connected?.Invoke(this, EventArgs.Empty);
     }
 
@@ -961,20 +994,40 @@ public class SimConnectManager : IDisposable
 
     private void Teardown(string reason, bool emitError = true)
     {
+        SimConnect? toDispose;
+        Thread? pumpThread;
         lock (_stateLock)
         {
             if (!_isConnected && _simConnect == null)
                 return;
 
             _pumpRunning = false;
-            try { _simConnect?.Dispose(); } catch { /* disposal of a dead pipe */ }
+            toDispose = _simConnect;
+            pumpThread = _pumpThread;
             _simConnect = null;
             _isConnected = false;
             _hasPosition = false;
             _hasTelemetry = false;
             _definitionsRegistered = false;
+            _connectedSimName = null;
+            _connectedSimVersion = null;
             _accumulatingTraffic.Clear();
             _nearbyTraffic = Array.Empty<AircraftTraffic>();
+        }
+
+        if (toDispose != null)
+        {
+            if (Thread.CurrentThread == pumpThread)
+            {
+                try { toDispose.Dispose(); } catch { /* disposal of a dead pipe */ }
+            }
+            else
+            {
+                lock (_simConnectCallLock)
+                {
+                    try { toDispose.Dispose(); } catch { /* disposal of a dead pipe */ }
+                }
+            }
         }
 
         Disconnected?.Invoke(this, EventArgs.Empty);

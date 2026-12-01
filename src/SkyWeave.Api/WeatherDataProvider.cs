@@ -649,7 +649,8 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
                 HistoricalTargetUtc = state.HistoricalUtc,
                 IsSandboxMode = state.IsSandbox,
                 SandboxScenarioName = state.SandboxScenarioName,
-                StructuralIcePercent = state.StructuralIcePercent ?? _structuralIcePercent
+                StructuralIcePercent = state.StructuralIcePercent ?? _structuralIcePercent,
+                OperationMode = _engine.OperationMode.ToString()
             };
 
             _postFlightTracker.RecordSnapshot(state, HasWakeEncounter);
@@ -701,6 +702,12 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
             if (_latestAircraftSnapshot == null && _engine.CurrentState != null)
             {
                 UpdateSnapshot(_engine.CurrentState);
+            }
+
+            if (_latestAircraftSnapshot != null)
+            {
+                _latestAircraftSnapshot.OperationMode = _engine.OperationMode.ToString();
+                _latestAircraftSnapshot.IsInjecting = IsInjecting || (_engine.IsRunning && !_engine.PassiveMode);
             }
 
             return Task.FromResult(_latestAircraftSnapshot);

@@ -54,7 +54,7 @@ public class EfbEndpointTests : IAsyncLifetime
 
         var content = await response.Content.ReadAsStringAsync();
         Assert.Contains("SkyWeave", content);
-        Assert.Contains("EFB COMPANION", content);
+        Assert.Contains("EFB Companion", content, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

@@ -58,6 +58,16 @@ public class Wave2EndpointTests : IAsyncLifetime
 
         var postInvalid = await _client.PostAsJsonAsync("/api/mode", new { mode = "InvalidModeName" });
         Assert.Equal(HttpStatusCode.BadRequest, postInvalid.StatusCode);
+
+        var snapRes = await _client.GetAsync("/api/snapshot");
+        Assert.Equal(HttpStatusCode.OK, snapRes.StatusCode);
+        var snapJson = await snapRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("SkyWeaveDirect", snapJson.GetProperty("operationMode").GetString());
+
+        var postAtmo = await _client.PostAsJsonAsync("/api/mode", new { mode = "AtmosphereOnly" });
+        Assert.Equal(HttpStatusCode.OK, postAtmo.StatusCode);
+        var snapAtmo = await _client.GetFromJsonAsync<JsonElement>("/api/snapshot");
+        Assert.Equal("AtmosphereOnly", snapAtmo.GetProperty("operationMode").GetString());
     }
 
     [Fact]

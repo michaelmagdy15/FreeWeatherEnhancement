@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="description" content="SkyWeave Cockpit Web EFB Companion - Real-time MSFS 2024 Weather Avionics">
-  <meta name="theme-color" content="#0A0E14">
+  <meta name="theme-color" content="#080C14">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="SkyWeave EFB">
@@ -18,14 +18,10 @@
   <header class="efb-header glass-panel">
     <div class="header-left">
       <div class="brand">
-        <svg class="brand-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M4 16L16 4L28 16L16 28L4 16Z" stroke="#E94560" stroke-width="2.5" stroke-linejoin="round"/>
-          <path d="M8 16H24M16 8V24" stroke="#00D2D3" stroke-width="2" stroke-linecap="round"/>
-          <circle cx="16" cy="16" r="3" fill="#E94560"/>
-        </svg>
+        <img class="brand-icon" src="icon.svg" alt="SkyWeave" width="32" height="32">
         <div class="brand-text">
           <span class="brand-name">SkyWeave<span class="brand-dot">.</span></span>
-          <span class="brand-tag">EFB COMPANION</span>
+          <span class="brand-tag">EFB Companion</span>
         </div>
       </div>
     </div>
@@ -33,42 +29,43 @@
     <div class="header-center">
       <div class="status-badge" id="simBadge">
         <span class="pulse-dot" id="simPulse"></span>
-        <span class="status-label" id="simStatusText">CONNECTING...</span>
+        <span class="status-label" id="simStatusText">Connecting…</span>
       </div>
       <div class="mode-badge badge-injecting" id="modeBadge">
-        INJECTING
+        Injecting
       </div>
-      <select id="opModeSelect" class="station-select" style="width:auto; padding:3px 6px; font-size:11px; margin-right:4px;" title="SkyWeave Operation Mode">
-        <option value="LivePreset">LIVE PRESET</option>
-        <option value="SkyWeaveDirect">DIRECT</option>
-        <option value="AtmosphereOnly">ATMO ONLY</option>
+      <label for="opModeSelect" class="sr-only">Operation Mode</label>
+      <select id="opModeSelect" class="station-select mode-select" title="SkyWeave Operation Mode">
+        <option value="LivePreset">Live Preset</option>
+        <option value="SkyWeaveDirect">Direct</option>
+        <option value="AtmosphereOnly">Atmo Only</option>
       </select>
       <button class="btn-freeze" id="btnFreeze" title="Toggle Weather Freeze Mode">
-        FREEZE
+        Freeze
       </button>
       <div class="anchor-badge" id="anchorBadge" style="display:none;">
-        DEP HOLD
+        DEP Hold
       </div>
       <div class="network-badge" id="networkBadge" style="display:none;" title="Online ATC Network Active">
-        🌐 VATSIM
+        Vatsim ATC
       </div>
       <div class="sandbox-badge" id="sandboxBadge" style="display:none;" title="Sandbox Manual Weather Mode Active">
-        🛠️ SANDBOX
+        Sandbox
       </div>
       <div class="offline-badge" id="offlineBadge" style="display:none;" title="Offline Regional Weather Mode Active (Zero Network Traffic)">
-        📦 <span id="offlineBadgeName">OFFLINE: EGYPT</span>
+        <span id="offlineBadgeName">Offline: Egypt</span>
       </div>
       <div class="traffic-badge" id="trafficBadge" style="display:none;" title="Live SimConnect Aircraft Traffic (15 NM)">
-        ✈️ <span id="trafficBadgeCount">0</span> TRAFFIC
+        <span id="trafficBadgeCount">0</span> Traffic
       </div>
       <div class="wake-badge" id="wakeBadge" style="display:none;" title="Active Aircraft Wake Vortex Encounter">
-        ⚠️ WAKE ALERT
+        Wake Alert
       </div>
       <div class="ice-badge" id="iceBadge" style="display:none;" title="Live SimConnect Structural Airframe Ice Accumulation">
-        ❄️ ICE <span id="iceBadgePercent">0%</span>
+        Ice <span id="iceBadgePercent">0%</span>
       </div>
       <button class="offline-quick-btn" id="btnOfflineEgypt" title="Quick-toggle Offline Egypt Region Pack (Zero Network Bandwidth)">
-        EGYPT OFFLINE
+        Egypt Offline
       </button>
       <div class="source-health-strip" id="sourceHealthStrip" title="Live Weather Data Source Health"></div>
       <div class="utc-clock" id="utcClock">
@@ -90,12 +87,13 @@
           <option value="YSSY">YSSY - Sydney</option>
         </select>
         <div class="custom-station-wrap">
+          <label for="stationInput" class="sr-only">ICAO code</label>
           <input type="text" id="stationInput" class="station-input" placeholder="ICAO" maxlength="4" autocomplete="off" spellcheck="false">
-          <button id="btnStationGo" class="btn-primary-sm" title="Search Airport">GO</button>
+          <button id="btnStationGo" class="btn-primary-sm" title="Search Airport">Go</button>
         </div>
       </div>
 
-      <button id="btnRefresh" class="btn-icon" title="Refresh Live Weather">
+      <button id="btnRefresh" class="btn-icon" title="Refresh Live Weather" aria-label="Refresh Live Weather">
         <svg class="refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.19"/>
         </svg>
@@ -110,7 +108,7 @@
       <div class="category-block">
         <div class="category-chip cat-vfr" id="flightCategoryChip">
           <span class="cat-title" id="catTitle">VFR</span>
-          <span class="cat-desc" id="catDesc">VIS &ge; 5 SM &bull; CEILING &ge; 3000 FT</span>
+          <span class="cat-desc" id="catDesc">Vis &ge; 5 SM &bull; Ceiling &ge; 3000 ft</span>
         </div>
       </div>
 
@@ -122,29 +120,29 @@
           <span class="meta-source" id="metaSource">HRRR</span>
         </div>
         <div class="metar-well">
-          <code class="raw-metar" id="rawMetarText">AWAITING STATION DATA...</code>
+          <code class="raw-metar" id="rawMetarText">Awaiting station data…</code>
           <button id="btnCopyMetar" class="btn-copy" title="Copy raw METAR">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
             </svg>
-            <span id="copyText">COPY</span>
+            <span id="copyText">Copy</span>
           </button>
         </div>
         <div class="metar-decoded" id="metarDecoded">
-          Loading surface observation...
+          Loading surface observation…
         </div>
         <div class="atis-banner" id="atisBanner" style="display:none;">
           <div class="atis-summary-row">
             <div class="atis-left">
-              <span class="atis-badge-pill" id="atisBadgePill">ATIS B</span>
-              <span class="atis-phonetic" id="atisPhonetic">BRAVO</span>
+              <span class="atis-badge-pill" id="atisBadgePill">Atis B</span>
+              <span class="atis-phonetic" id="atisPhonetic">Bravo</span>
               <span class="atis-time" id="atisTime">--:--Z</span>
             </div>
             <div class="atis-right">
               <span class="atis-qnh" id="atisQnh">QNH 1013</span>
               <span class="atis-rwy" id="atisRwy">RWY 27L</span>
-              <button id="btnToggleAtisRaw" class="btn-atis-toggle" title="Toggle full ATIS broadcast">EXPAND</button>
+              <button id="btnToggleAtisRaw" class="btn-atis-toggle" title="Toggle full ATIS broadcast">Expand</button>
             </div>
           </div>
           <div class="atis-raw" id="atisRawText" style="display:none;"></div>
@@ -153,22 +151,22 @@
           <div class="runway-summary-row">
             <div class="runway-left">
               <span class="runway-badge-pill" id="runwayBadgePill">RWY --</span>
-              <span class="runway-suitability" id="runwaySuitability">RECOMMENDED</span>
-              <span class="runway-summary" id="runwaySummary">-- kt HW • -- kt XW</span>
+              <span class="runway-suitability" id="runwaySuitability">Recommended</span>
+              <span class="runway-summary" id="runwaySummary">-- kt HW &bull; -- kt XW</span>
             </div>
             <div class="runway-right">
-              <button id="btnToggleRunways" class="btn-runway-toggle" title="Toggle full runway crosswind analysis">RUNWAYS</button>
+              <button id="btnToggleRunways" class="btn-runway-toggle" title="Toggle full runway crosswind analysis">Runways</button>
             </div>
           </div>
           <div class="runway-table-container" id="runwayTableContainer" style="display:none;">
             <table class="runway-table" id="runwayTable">
               <thead>
                 <tr>
-                  <th>RWY</th>
-                  <th>HDG</th>
-                  <th>HEADWIND</th>
-                  <th>CROSSWIND</th>
-                  <th>STATUS</th>
+                  <th>Rwy</th>
+                  <th>Hdg</th>
+                  <th>Headwind</th>
+                  <th>Crosswind</th>
+                  <th>Status</th>
                 </tr>
               </thead>
               <tbody id="runwayTableBody"></tbody>
@@ -183,12 +181,12 @@
       <!-- CARD 1: SURFACE WIND & COMPASS -->
       <div class="card glass-panel card-wind">
         <div class="card-header">
-          <span class="card-title">SURFACE WIND</span>
-          <span class="card-badge" id="windGustBadge">STEADY</span>
+          <span class="card-title">Surface Wind</span>
+          <span class="card-badge" id="windGustBadge">Steady</span>
         </div>
         <div class="card-body wind-layout">
           <div class="compass-wrap">
-            <canvas id="compassCanvas" width="160" height="160"></canvas>
+            <canvas id="compassCanvas" width="160" height="160" aria-label="Surface wind compass"></canvas>
           </div>
           <div class="wind-readout">
             <div class="readout-primary">
@@ -196,14 +194,14 @@
               <span class="unit-deg">&deg;</span>
               <span class="separator">/</span>
               <span class="value-huge" id="windSpdVal">--</span>
-              <span class="unit-kt">KT</span>
+              <span class="unit-kt">kt</span>
             </div>
             <div class="readout-secondary" id="windGustRow">
-              <span class="sub-label">GUSTS</span>
-              <span class="value-sub" id="windGustVal">-- KT</span>
+              <span class="sub-label">Gusts</span>
+              <span class="value-sub" id="windGustVal">-- kt</span>
             </div>
             <div class="wind-component" id="windComponent">
-              CROSSWIND ADVISORY: 0 KT
+              Crosswind advisory: 0 kt
             </div>
           </div>
         </div>
@@ -212,8 +210,8 @@
       <!-- CARD 2: ALTIMETER & QNH -->
       <div class="card glass-panel card-qnh">
         <div class="card-header">
-          <span class="card-title">BAROMETRIC PRESSURE</span>
-          <span class="card-badge" id="altimeterTrend">STANDARD</span>
+          <span class="card-title">Barometric Pressure</span>
+          <span class="card-badge" id="altimeterTrend">Standard</span>
         </div>
         <div class="card-body stat-center">
           <div class="value-metric">
@@ -221,12 +219,12 @@
             <span class="unit-giant">hPa</span>
           </div>
           <div class="value-imperial">
-            <span class="sub-label">ALTIMETER</span>
+            <span class="sub-label">Altimeter</span>
             <span class="value-bold" id="qnhInHg">29.92</span>
             <span class="unit-sub">inHg</span>
           </div>
           <div class="stat-footer" id="pressureAltRow">
-            PRESSURE ALTITUDE: <span class="highlight" id="pressureAltVal">0 FT</span>
+            Pressure altitude: <span class="highlight" id="pressureAltVal">0 ft</span>
           </div>
         </div>
       </div>
@@ -234,20 +232,20 @@
       <!-- CARD 3: TEMPERATURE & HUMIDITY -->
       <div class="card glass-panel card-temp">
         <div class="card-header">
-          <span class="card-title">TEMPERATURE & DEWPOINT</span>
-          <span class="card-badge" id="spreadBadge">SPREAD 6&deg;C</span>
+          <span class="card-title">Temperature &amp; Dewpoint</span>
+          <span class="card-badge" id="spreadBadge">Spread 6&deg;C</span>
         </div>
         <div class="card-body">
           <div class="temp-readout-row">
             <div class="temp-col">
-              <span class="temp-label">OAT / TEMP</span>
+              <span class="temp-label">OAT / Temp</span>
               <div class="temp-val-wrap">
                 <span class="value-large text-temp" id="tempCVal">--</span><span class="unit">&deg;C</span>
                 <span class="value-muted" id="tempFVal">(--&deg;F)</span>
               </div>
             </div>
             <div class="temp-col">
-              <span class="temp-label">DEWPOINT</span>
+              <span class="temp-label">Dewpoint</span>
               <div class="temp-val-wrap">
                 <span class="value-large text-dew" id="dewCVal">--</span><span class="unit">&deg;C</span>
                 <span class="value-muted" id="dewFVal">(--&deg;F)</span>
@@ -257,7 +255,7 @@
 
           <div class="humidity-wrap">
             <div class="bar-header">
-              <span>RELATIVE HUMIDITY</span>
+              <span>Relative Humidity</span>
               <span class="highlight" id="humidityText">--%</span>
             </div>
             <div class="progress-bar">
@@ -266,8 +264,8 @@
           </div>
 
           <div class="stat-footer">
-            FREEZING LEVEL: <span class="highlight" id="freezingLevelVal">-- FT</span>
-            &bull; AIRFRAME ICE: <span class="highlight" id="structuralIceVal">0.0% (CLEAR)</span>
+            Freezing level: <span class="highlight" id="freezingLevelVal">-- ft</span>
+            &bull; Airframe ice: <span class="highlight" id="structuralIceVal">0.0% (Clear)</span>
           </div>
         </div>
       </div>
@@ -275,32 +273,32 @@
       <!-- CARD 4: VISIBILITY & CLOUDS -->
       <div class="card glass-panel card-vis">
         <div class="card-header">
-          <span class="card-title">VISIBILITY & CEILING</span>
-          <span class="card-badge" id="visCondition">UNRESTRICTED</span>
+          <span class="card-title">Visibility &amp; Ceiling</span>
+          <span class="card-badge" id="visCondition">Unrestricted</span>
         </div>
         <div class="card-body">
           <div class="vis-primary-row">
             <div class="vis-stat">
-              <span class="sub-label">SURFACE VISIBILITY</span>
+              <span class="sub-label">Surface Visibility</span>
               <div class="vis-val">
                 <span class="value-huge" id="visSmVal">10+</span>
                 <span class="unit-kt">SM</span>
-                <span class="value-muted" id="visKmVal">(>9999m)</span>
+                <span class="value-muted" id="visKmVal">(&gt;9999m)</span>
               </div>
             </div>
             <div class="vis-stat">
-              <span class="sub-label">CLOUD CEILING</span>
+              <span class="sub-label">Cloud Ceiling</span>
               <div class="vis-val">
                 <span class="value-huge" id="ceilingVal">CLR</span>
-                <span class="unit-kt" id="ceilingUnit">FT</span>
+                <span class="unit-kt" id="ceilingUnit">ft</span>
               </div>
             </div>
           </div>
 
           <div class="clouds-section">
-            <span class="sub-label">CLOUD LAYERS</span>
+            <span class="sub-label">Cloud Layers</span>
             <div class="cloud-chips" id="cloudChips">
-              <span class="cloud-chip">SKY CLEAR</span>
+              <span class="cloud-chip">Sky Clear</span>
             </div>
           </div>
         </div>
@@ -311,14 +309,14 @@
     <section class="radar-section glass-panel">
       <div class="radar-header">
         <div class="radar-title-wrap">
-          <span class="section-title">TACTICAL WEATHER RADAR</span>
-          <span class="radar-source-tag">RAINVIEWER &bull; REALTIME TILE MOSAIC</span>
+          <span class="section-title">Tactical Weather Radar</span>
+          <span class="radar-source-tag">RainViewer &bull; Realtime Tile Mosaic</span>
         </div>
         <div class="radar-controls">
           <div class="layer-selector">
-            <button class="layer-btn active" id="btnLayerRadar">RADAR</button>
-            <button class="layer-btn active" id="btnLayerIsobars">ISOBARS</button>
-            <button class="layer-btn active" id="btnLayerBarbs">WINDS</button>
+            <button class="layer-btn active" id="btnLayerRadar">Radar</button>
+            <button class="layer-btn active" id="btnLayerIsobars">Isobars</button>
+            <button class="layer-btn active" id="btnLayerBarbs">Winds</button>
           </div>
           <div class="range-selector">
             <button class="range-btn" data-range="20">20 NM</button>
@@ -329,23 +327,23 @@
           <div class="zoom-controls">
             <button id="btnZoomIn" class="ctrl-btn" title="Zoom In">+</button>
             <button id="btnZoomOut" class="ctrl-btn" title="Zoom Out">&minus;</button>
-            <button id="btnRadarSweep" class="ctrl-btn active" title="Toggle Radar Beam Sweep">SWEEP</button>
+            <button id="btnRadarSweep" class="ctrl-btn active" title="Toggle Radar Beam Sweep">Sweep</button>
           </div>
         </div>
       </div>
 
       <div class="radar-viewport" id="radarViewport">
-        <canvas id="radarCanvas"></canvas>
+        <canvas id="radarCanvas" aria-label="Tactical weather radar canvas"></canvas>
         <div class="radar-overlay-info">
-          <span class="overlay-badge" id="radarRangeBadge">RANGE: 40 NM</span>
-          <span class="overlay-badge" id="radarTimeBadge">RADAR: LIVE</span>
-          <span class="overlay-badge" id="radarCellCount">STORM CELLS: 0</span>
-          <span class="overlay-badge" id="radarTrafficBadge">TRAFFIC: 0</span>
+          <span class="overlay-badge" id="radarRangeBadge">Range: 40 NM</span>
+          <span class="overlay-badge" id="radarTimeBadge">Radar: Live</span>
+          <span class="overlay-badge" id="radarCellCount">Storm Cells: 0</span>
+          <span class="overlay-badge" id="radarTrafficBadge">Traffic: 0</span>
         </div>
       </div>
 
       <div class="radar-legend">
-        <span class="legend-label">REFLECTIVITY (dBZ)</span>
+        <span class="legend-label">Reflectivity (dBZ)</span>
         <div class="dbz-gradient"></div>
         <div class="legend-scale">
           <span>15 (Light)</span>
@@ -362,23 +360,23 @@
       <!-- WINDS ALOFT PROFILE -->
       <div class="aloft-container glass-panel">
         <div class="section-header-compact">
-          <span class="section-title">WINDS & TEMPS ALOFT</span>
-          <span class="aloft-source" id="aloftSourceModel">MODEL: HRRR 3km</span>
+          <span class="section-title">Winds &amp; Temps Aloft</span>
+          <span class="aloft-source" id="aloftSourceModel">Model: HRRR 3km</span>
         </div>
         <div class="table-responsive">
           <table class="avionics-table" id="windsAloftTable">
             <thead>
               <tr>
-                <th>LEVEL</th>
-                <th>ALTITUDE</th>
-                <th>WIND DIR</th>
-                <th>SPEED</th>
-                <th>TEMP</th>
-                <th>VECTOR</th>
+                <th>Level</th>
+                <th>Altitude</th>
+                <th>Wind Dir</th>
+                <th>Speed</th>
+                <th>Temp</th>
+                <th>Vector</th>
               </tr>
             </thead>
             <tbody id="windsAloftBody">
-              <tr><td colspan="6" class="text-center">Loading upper atmospheric profile...</td></tr>
+              <tr><td colspan="6" class="text-center">Loading upper atmospheric profile…</td></tr>
             </tbody>
           </table>
         </div>
@@ -387,16 +385,16 @@
       <!-- HAZARD ALERT LIST -->
       <div class="hazards-container glass-panel">
         <div class="section-header-compact">
-          <span class="section-title">ACTIVE WEATHER HAZARDS & SIGMETS</span>
-          <span class="hazard-count-badge" id="hazardCountBadge">0 ACTIVE</span>
+          <span class="section-title">Active Weather Hazards &amp; SIGMETs</span>
+          <span class="hazard-count-badge" id="hazardCountBadge">0 Active</span>
         </div>
         <div class="hazard-list" id="hazardList">
           <div class="hazard-empty-state">
-            <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="#2ECC71" stroke-width="2">
+            <svg aria-hidden="true" class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
               <polyline points="22 4 12 14.01 9 11.01"></polyline>
             </svg>
-            <div class="empty-title">NO SEVERE HAZARDS REPORTED</div>
+            <div class="empty-title">No Severe Hazards Reported</div>
             <div class="empty-desc">Convective SIGMETs, icing, and extreme turbulence clear in current observation radius.</div>
           </div>
         </div>
@@ -407,19 +405,19 @@
     <section class="sounding-section glass-panel">
       <div class="section-header-compact">
         <div class="sounding-title-wrap">
-          <span class="section-title">ATMOSPHERIC SOUNDING &amp; SKEW-T CROSS-SECTION</span>
-          <span class="sounding-source" id="soundingStationTag">STATION: KJFK</span>
+          <span class="section-title">Atmospheric Sounding &amp; Skew-T Cross-Section</span>
+          <span class="sounding-source" id="soundingStationTag">Station: KJFK</span>
         </div>
         <div class="sounding-legend">
-          <span class="legend-item"><span class="legend-line temp">━</span> Temp</span>
-          <span class="legend-item"><span class="legend-line dew">━</span> Dewpoint</span>
-          <span class="legend-item"><span class="legend-line freeze">┅</span> 0°C Level</span>
-          <span class="legend-item"><span class="legend-box cloud">☁</span> Clouds</span>
-          <span class="legend-item"><span class="legend-box hazard">⚡</span> Hazard Bands</span>
+          <span class="legend-item"><span class="legend-line temp">T</span> Temp</span>
+          <span class="legend-item"><span class="legend-line dew">Td</span> Dewpoint</span>
+          <span class="legend-item"><span class="legend-line freeze">0&deg;</span> 0&deg;C Level</span>
+          <span class="legend-item"><span class="legend-box cloud">CLD</span> Clouds</span>
+          <span class="legend-item"><span class="legend-box hazard">HZD</span> Hazard Bands</span>
         </div>
       </div>
       <div class="sounding-viewport">
-        <canvas id="soundingCanvas" width="760" height="260"></canvas>
+        <canvas id="soundingCanvas" width="760" height="260" aria-label="Atmospheric sounding profile"></canvas>
       </div>
     </section>
 
@@ -427,35 +425,36 @@
     <section class="simbrief-section glass-panel">
       <div class="section-header-compact">
         <div class="simbrief-title-wrap">
-          <span class="section-title">✈ SIMBRIEF FLIGHT PLAN CORRIDOR &amp; FMC WINDS</span>
-          <span class="corridor-phase-tag" id="simbriefCorridorTag">EN-ROUTE TRACKING</span>
+          <span class="section-title">SimBrief Flight Plan Corridor &amp; FMC Winds</span>
+          <span class="corridor-phase-tag" id="simbriefCorridorTag">En-Route Tracking</span>
         </div>
         <div class="simbrief-fetch-wrap">
-          <input type="text" id="simbriefPilotId" class="station-input" placeholder="Pilot ID / Username" spellcheck="false">
-          <button id="btnFetchSimBrief" class="btn-primary-sm">FETCH OFP</button>
+          <label for="simbriefPilotId" class="sr-only">SimBrief Pilot ID</label>
+          <input type="text" id="simbriefPilotId" class="station-input simbrief-input" placeholder="Pilot ID / User" spellcheck="false">
+          <button id="btnFetchSimBrief" class="btn-primary-sm">Fetch OFP</button>
         </div>
       </div>
 
       <div class="simbrief-body" id="simbriefBody" style="display:none;">
         <div class="simbrief-meta-grid">
           <div class="simbrief-meta-item">
-            <span class="meta-label">FLIGHT</span>
+            <span class="meta-label">Flight</span>
             <span class="meta-val" id="ofpFlightNum">--</span>
           </div>
           <div class="simbrief-meta-item">
-            <span class="meta-label">TYPE</span>
+            <span class="meta-label">Type</span>
             <span class="meta-val" id="ofpAircraft">--</span>
           </div>
           <div class="simbrief-meta-item">
-            <span class="meta-label">ROUTE</span>
-            <span class="meta-val highlight" id="ofpRoute">-- ➔ --</span>
+            <span class="meta-label">Route</span>
+            <span class="meta-val highlight" id="ofpRoute">-- &rarr; --</span>
           </div>
           <div class="simbrief-meta-item">
-            <span class="meta-label">ALT</span>
+            <span class="meta-label">Alt</span>
             <span class="meta-val" id="ofpAlt">--</span>
           </div>
           <div class="simbrief-meta-item">
-            <span class="meta-label">CRZ ALT</span>
+            <span class="meta-label">Crz Alt</span>
             <span class="meta-val" id="ofpCruise">FL--</span>
           </div>
           <div class="simbrief-meta-item">
@@ -465,31 +464,31 @@
         </div>
 
         <div class="fmc-export-bar">
-          <span class="fmc-label">FMC WINDS UPLINK:</span>
+          <span class="fmc-label">FMC Winds Uplink:</span>
           <button class="btn-fmc" id="btnExportPmdg">PMDG (.wx)</button>
           <button class="btn-fmc" id="btnExportFenix">Fenix (JSON)</button>
           <button class="btn-fmc" id="btnExportCsv">Route CSV</button>
-          <a href="/briefing" target="_blank" class="btn-fmc" id="btnDispatchBriefing" style="text-decoration:none; display:inline-flex; align-items:center; color:#38bdf8; font-weight:700;">📄 Dispatch Package</a>
+          <a href="/briefing" target="_blank" class="btn-fmc btn-fmc-link" id="btnDispatchBriefing">Dispatch Package</a>
           <span class="fmc-status" id="fmcStatusText"></span>
         </div>
 
-        <div class="fmc-export-bar" style="margin-top: 8px;">
-          <span class="fmc-label">AIP CHARTS &amp; PLANNER:</span>
-          <button class="btn-fmc" id="btnChartsOrigin">🛫 Origin Charts</button>
-          <button class="btn-fmc" id="btnChartsDest">🛬 Dest Charts</button>
-          <a href="https://fly.airmate.aero" target="_blank" class="btn-fmc" style="text-decoration:none; color:#10b981;">Free Airmate</a>
-          <a href="https://planner.flightsimulator.com/" target="_blank" class="btn-fmc" style="text-decoration:none; color:#38bdf8; font-weight:700;">🌐 MSFS 2024 Planner</a>
+        <div class="fmc-export-bar fmc-charts-bar">
+          <span class="fmc-label">AIP Charts &amp; Planner:</span>
+          <button class="btn-fmc" id="btnChartsOrigin">Origin Charts</button>
+          <button class="btn-fmc" id="btnChartsDest">Dest Charts</button>
+          <a href="https://fly.airmate.aero" target="_blank" rel="noopener" class="btn-fmc btn-fmc-link btn-fmc-airmate">Free Airmate</a>
+          <a href="https://planner.flightsimulator.com/" target="_blank" rel="noopener" class="btn-fmc btn-fmc-link">MSFS 2024 Planner</a>
         </div>
 
         <div class="table-responsive simbrief-table-wrap">
           <table class="avionics-table" id="simbriefTable">
             <thead>
               <tr>
-                <th>WAYPOINT</th>
-                <th>STAGE</th>
-                <th>ALTITUDE</th>
-                <th>WIND ALOFT</th>
-                <th>SAT TEMP</th>
+                <th>Waypoint</th>
+                <th>Stage</th>
+                <th>Altitude</th>
+                <th>Wind Aloft</th>
+                <th>SAT Temp</th>
               </tr>
             </thead>
             <tbody id="simbriefTableBody">
@@ -506,118 +505,118 @@
     <section class="sandbox-section glass-panel" id="sandboxSection">
       <div class="section-header-compact">
         <div class="sandbox-title-wrap">
-          <span class="section-title">🛠️ WEATHER SANDBOX STUDIO &amp; APPROACH PRESETS</span>
-          <span class="sandbox-status-tag" id="sandboxStatusTag">REAL-WORLD LIVE INJECTION</span>
+          <span class="section-title">Weather Sandbox Studio &amp; Approach Presets</span>
+          <span class="sandbox-status-tag" id="sandboxStatusTag">Real-World Live Injection</span>
         </div>
         <div class="sandbox-header-actions">
           <button class="btn-sandbox-disable" id="btnDisableSandbox" style="display:none;" title="Return to Live Real-World Weather">
-            REVERT TO LIVE WEATHER
+            Revert to Live Weather
           </button>
         </div>
       </div>
 
       <div class="sandbox-body">
-        <div class="sandbox-presets-label">QUICK APPROACH PRESETS (ONE-CLICK INJECTION):</div>
+        <div class="sandbox-presets-label">Quick Approach Presets:</div>
         <div class="sandbox-presets-grid">
           <button class="preset-card" data-preset="cat3_fog">
-            <div class="preset-icon">🌁</div>
+            <span class="preset-code">CAT3</span>
             <div class="preset-info">
               <div class="preset-title">Cat III ILS 0/0 Fog</div>
-              <div class="preset-desc">0/0 Stratus, RVR 150m, 1/8 SM, calm surface wind</div>
+              <div class="preset-desc">0/0 Stratus, RVR 150m, 1/8 SM</div>
             </div>
           </button>
 
           <button class="preset-card" data-preset="crosswind">
-            <div class="preset-icon">💨</div>
+            <span class="preset-code">XWD</span>
             <div class="preset-info">
               <div class="preset-title">Severe Crosswind</div>
-              <div class="preset-desc">35G50kt gusts, mechanical boundary turbulence</div>
+              <div class="preset-desc">35G50kt gusts, mechanical shear</div>
             </div>
           </button>
 
           <button class="preset-card" data-preset="supercell">
-            <div class="preset-icon">⚡</div>
+            <span class="preset-code">TSRA</span>
             <div class="preset-info">
               <div class="preset-title">Supercell Storm</div>
-              <div class="preset-desc">CAPE 3800 J/kg, TSRA + hail, microburst shear</div>
+              <div class="preset-desc">CAPE 3800 J/kg, microburst shear</div>
             </div>
           </button>
 
           <button class="preset-card" data-preset="mountain_wave">
-            <div class="preset-icon">🏔️</div>
+            <span class="preset-code">WAVE</span>
             <div class="preset-info">
               <div class="preset-title">Mountain Wave CAT</div>
-              <div class="preset-desc">Severe CAT aloft, 135kt jet core, rotor turbulence</div>
+              <div class="preset-desc">Severe CAT aloft, 135kt jet core</div>
             </div>
           </button>
 
           <button class="preset-card" data-preset="severe_icing">
-            <div class="preset-icon">❄️</div>
+            <span class="preset-code">ICE</span>
             <div class="preset-info">
               <div class="preset-title">Airframe Icing</div>
-              <div class="preset-desc">Supercooled freezing stratus, 95% severe accretion</div>
+              <div class="preset-desc">Supercooled stratus, 95% accretion</div>
             </div>
           </button>
 
           <button class="preset-card" data-preset="cavok">
-            <div class="preset-icon">☀️</div>
+            <span class="preset-code">CAVK</span>
             <div class="preset-info">
               <div class="preset-title">CAVOK Clear Sky</div>
-              <div class="preset-desc">50km visibility, gentle 4kt breeze, clear skies</div>
+              <div class="preset-desc">50km visibility, 4kt surface breeze</div>
             </div>
           </button>
         </div>
 
         <div class="sandbox-tuner-wrap">
           <div class="tuner-header">
-            <span class="tuner-title">CUSTOM ATMOSPHERE TUNER</span>
+            <span class="tuner-title">Custom Atmosphere Tuner</span>
             <span class="tuner-subtitle">Adjust parameters &amp; inject custom state</span>
           </div>
 
           <div class="tuner-grid">
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>WIND DIRECTION</span>
-                <span class="tuner-val" id="valSbWindDir">270°</span>
+                <label for="sbWindDir">Wind Direction</label>
+                <span class="tuner-val" id="valSbWindDir">270&deg;</span>
               </div>
               <input type="range" id="sbWindDir" min="0" max="360" step="5" value="270" class="slider-tuner">
             </div>
 
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>WIND SPEED</span>
-                <span class="tuner-val" id="valSbWindSpd">15 KT</span>
+                <label for="sbWindSpd">Wind Speed</label>
+                <span class="tuner-val" id="valSbWindSpd">15 kt</span>
               </div>
               <input type="range" id="sbWindSpd" min="0" max="100" step="1" value="15" class="slider-tuner">
             </div>
 
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>WIND GUSTS</span>
-                <span class="tuner-val" id="valSbWindGust">25 KT</span>
+                <label for="sbWindGust">Wind Gusts</label>
+                <span class="tuner-val" id="valSbWindGust">25 kt</span>
               </div>
               <input type="range" id="sbWindGust" min="0" max="100" step="1" value="25" class="slider-tuner">
             </div>
 
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>TEMPERATURE (OAT)</span>
-                <span class="tuner-val" id="valSbTemp">15°C</span>
+                <label for="sbTemp">Temperature (OAT)</label>
+                <span class="tuner-val" id="valSbTemp">15&deg;C</span>
               </div>
               <input type="range" id="sbTemp" min="-40" max="50" step="1" value="15" class="slider-tuner">
             </div>
 
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>DEWPOINT</span>
-                <span class="tuner-val" id="valSbDew">10°C</span>
+                <label for="sbDew">Dewpoint</label>
+                <span class="tuner-val" id="valSbDew">10&deg;C</span>
               </div>
               <input type="range" id="sbDew" min="-40" max="40" step="1" value="10" class="slider-tuner">
             </div>
 
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>QNH / PRESSURE</span>
+                <label for="sbQnh">QNH / Pressure</label>
                 <span class="tuner-val" id="valSbQnh">1013 hPa</span>
               </div>
               <input type="range" id="sbQnh" min="950" max="1050" step="1" value="1013" class="slider-tuner">
@@ -625,7 +624,7 @@
 
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>VISIBILITY</span>
+                <label for="sbVis">Visibility</label>
                 <span class="tuner-val" id="valSbVis">10.0 SM</span>
               </div>
               <input type="range" id="sbVis" min="0.1" max="20" step="0.5" value="10" class="slider-tuner">
@@ -633,7 +632,7 @@
 
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>TURBULENCE</span>
+                <label for="sbTurb">Turbulence</label>
                 <span class="tuner-val" id="valSbTurb">20%</span>
               </div>
               <input type="range" id="sbTurb" min="0" max="100" step="5" value="20" class="slider-tuner">
@@ -641,7 +640,7 @@
 
             <div class="tuner-control">
               <div class="tuner-label-row">
-                <span>ICING SEVERITY</span>
+                <label for="sbIce">Icing Severity</label>
                 <span class="tuner-val" id="valSbIce">0%</span>
               </div>
               <input type="range" id="sbIce" min="0" max="100" step="5" value="0" class="slider-tuner">
@@ -651,14 +650,14 @@
           <div class="tuner-options-row">
             <label class="toggle-control">
               <input type="checkbox" id="sbThunderstorm">
-              <span class="toggle-label">⚡ Convective Cell (TSRA)</span>
+              <span class="toggle-label">Convective Cell (TSRA)</span>
             </label>
             <label class="toggle-control">
               <input type="checkbox" id="sbInstantTransition" checked>
-              <span class="toggle-label">⚡ Instant Snap Transition</span>
+              <span class="toggle-label">Instant Snap Transition</span>
             </label>
             <button class="btn-primary-action" id="btnInjectCustomSandbox">
-              INJECT CUSTOM SCENARIO
+              Inject Custom Scenario
             </button>
           </div>
         </div>
@@ -666,16 +665,16 @@
     </section>
 
     <!-- SECTION 9: EXTENSIBLE PLUGINS (FR-E2) -->
-    <section class="plugins-section glass-panel" id="pluginsSection" style="margin-top:16px;">
+    <section class="plugins-section glass-panel" id="pluginsSection">
       <div class="section-header-compact">
         <div class="simbrief-title-wrap">
-          <span class="section-title">🔌 COMMUNITY EXTENSIONS &amp; PLUGINS</span>
-          <span class="corridor-phase-tag" id="pluginCountTag">0 ACTIVE</span>
+          <span class="section-title">Community Extensions &amp; Plugins</span>
+          <span class="corridor-phase-tag" id="pluginCountTag">0 Active</span>
         </div>
       </div>
-      <div class="plugins-body" id="pluginsBody" style="padding:10px 14px;">
-        <div id="pluginCardsContainer" style="display:flex; flex-direction:column; gap:8px;">
-          <span style="font-size:11px; color:#94a3b8; font-style:italic;">Scanning plugins directory...</span>
+      <div class="plugins-body" id="pluginsBody">
+        <div id="pluginCardsContainer" class="plugins-list">
+          <span class="plugins-empty">Scanning plugins directory…</span>
         </div>
       </div>
     </section>
@@ -683,11 +682,11 @@
 
   <!-- FOOTER STATUS -->
   <footer class="efb-footer">
-    <span>SkyWeave Engine v0.10.0</span>
+    <span>SkyWeave Engine v1.0.0</span>
     <span>&bull;</span>
     <span id="lastUpdatedFooter">Last update: --:--:--</span>
     <span>&bull;</span>
-    <span>MSFS 2024 Direct Injection Mode</span>
+    <span>MSFS 2024 Flight Deck EFB</span>
   </footer>
 
   <script src="app.js"></script>

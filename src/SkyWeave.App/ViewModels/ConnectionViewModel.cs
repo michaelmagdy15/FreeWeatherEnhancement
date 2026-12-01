@@ -50,6 +50,12 @@ public partial class ConnectionViewModel : ViewModelBase
     [ObservableProperty]
     private string _skyAnchorPhaseBadge = "EN-ROUTE";
 
+    [ObservableProperty]
+    private string _operationModeBadgeText = "LIVE PRESET";
+
+    [ObservableProperty]
+    private string _operationModeId = "LivePreset";
+
     public string ModeBadgeText => IsFrozen ? "FROZEN" : IsInjecting ? "INJECTING" : IsPassiveMode ? "PASSIVE" : "IDLE";
     public string ModeBadgeBrush => IsFrozen ? "#FFA502" : IsInjecting ? "#E94560" : IsPassiveMode ? "#00D2D3" : "#555E6B";
 

@@ -1,49 +1,66 @@
 ; SkyWeave Installer Script for Inno Setup
 ; Compile with Inno Setup 6.x
 
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+
 [Setup]
 AppName=SkyWeave
-AppVersion=1.0.0
-AppPublisher=SkyWeave
-AppPublisherURL=https://github.com/michaelmagdy15/FreeWeatherEnhancement
+AppVersion={#AppVersion}
+AppPublisher=MITRIXO / FS Madness Pilot
+AppPublisherURL=https://skyweave.mitrixo.com
 AppSupportURL=https://github.com/michaelmagdy15/FreeWeatherEnhancement/issues
 AppUpdatesURL=https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases
 DefaultDirName={autopf}\SkyWeave
 DefaultGroupName=SkyWeave
 AllowNoIcons=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=bin\Release\Installer
-OutputBaseFilename=SkyWeave-Setup-1.0.0
-Compression=lzma
+OutputBaseFilename=SkyWeave-Setup-{#AppVersion}
+Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=src\SkyWeave.App\Assets\skyweave-icon.ico
+SetupIconFile=src\SkyWeave.App\Assets\SkyWeave.ico
 UninstallDisplayIcon={app}\SkyWeave.App.exe
-UninstallDisplayName=SkyWeave - Real Weather Engine for MSFS 2024
+UninstallDisplayName=SkyWeave {#AppVersion} - Real Weather Engine for MSFS 2024
 AppComments=Free, open-source real-weather injection engine for MSFS 2024
 AppCopyright=MIT License
 AppId={{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
+CloseApplications=force
+RestartApplications=no
+PrivilegesRequiredOverridesAllowed=dialog
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "installbridge"; Description: "Install or update MSFS 2024 In-Sim Weather Bridge into Community folder"; GroupDescription: "MSFS 2024 Integration"
 
 [Files]
 Source: "bin\Release\App\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "atmosphere\*"; DestDir: "{app}\atmosphere"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "bridge\SkyWeaveWeatherBridge\*"; DestDir: "{app}\bridge\SkyWeaveWeatherBridge"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "bridge\SkyWeaveWeatherBridge\*"; DestDir: "{code:GetMsfsCommunityDir}\SkyWeaveWeatherBridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: HasMsfsCommunity
+Source: "bridge\SkyWeaveWeatherBridge\*"; DestDir: "{code:GetSelectedCommunityDir}\SkyWeaveWeatherBridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallBridge
 
 [Icons]
 Name: "{group}\SkyWeave"; Filename: "{app}\SkyWeave.App.exe"; WorkingDir: "{app}"; IconFilename: "{app}\SkyWeave.App.exe"
 Name: "{group}\{cm:UninstallProgram,SkyWeave}"; Filename: "{uninstallexe}"
-Name: "{commondesktop}\SkyWeave"; Filename: "{app}\SkyWeave.App.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{commondesktop}\SkyWeave"; Filename: "{app}\SkyWeave.App.exe"; WorkingDir: "{app}"; IconFilename: "{app}\SkyWeave.App.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\SkyWeave.App.exe"; Description: "{cm:LaunchProgram,SkyWeave}"; Flags: nowait postinstall skipifsilent
 
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\logs"
+Type: filesandordirs; Name: "{app}\cache"
+
 [Code]
+var
+  CommunityDirPage: TInputDirWizardPage;
+
 function ReadInstalledPackagesCommunity(ConfigFile: string): string;
 var
   Lines: TArrayOfString;
@@ -92,7 +109,7 @@ var
   StoreCfg, SteamCfg, CommunityPath: string;
   StorePath, SteamPath: string;
 begin
-  // 1. Check UserCfg.opt (Store Edition)
+  // 1. Check UserCfg.opt (Microsoft Store / Game Pass Edition)
   StoreCfg := ExpandConstant('{localappdata}\Packages\Microsoft.Limitless_8wekyb3d8bbwe\LocalCache\UserCfg.opt');
   CommunityPath := ReadInstalledPackagesCommunity(StoreCfg);
   if CommunityPath <> '' then
@@ -128,7 +145,37 @@ begin
   Result := '';
 end;
 
-function HasMsfsCommunity: Boolean;
+procedure InitializeWizard;
 begin
-  Result := GetMsfsCommunityDir('') <> '';
+  CommunityDirPage := CreateInputDirPage(
+    wpSelectTasks,
+    'MSFS 2024 Community Folder',
+    'Select where SkyWeave should install the in-sim toolbar Weather Bridge',
+    'SkyWeave automatically checks your MSFS 2024 UserCfg.opt to locate Community. You may browse to a custom folder (e.g. Addons Linker) or clear this field to deploy later from Settings.',
+    False,
+    ''
+  );
+  CommunityDirPage.Add('MSFS 2024 Community folder path:');
+  CommunityDirPage.Values[0] := GetMsfsCommunityDir('');
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (CommunityDirPage <> nil) and (PageID = CommunityDirPage.ID) and (not WizardIsTaskSelected('installbridge'));
+end;
+
+function GetSelectedCommunityDir(Param: string): string;
+begin
+  if CommunityDirPage <> nil then
+    Result := RemoveBackslashUnlessRoot(Trim(CommunityDirPage.Values[0]))
+  else
+    Result := RemoveBackslashUnlessRoot(GetMsfsCommunityDir(''));
+end;
+
+function ShouldInstallBridge: Boolean;
+var
+  SelectedDir: string;
+begin
+  SelectedDir := GetSelectedCommunityDir('');
+  Result := WizardIsTaskSelected('installbridge') and (SelectedDir <> '') and DirExists(SelectedDir);
 end;

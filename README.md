@@ -1,7 +1,7 @@
 # SkyWeave ✈️
 
 <p align="center">
-  <img src="src/SkyWeave.App/Assets/SkyWeave.ico" alt="SkyWeave Logo" width="96" height="96" />
+  <img src="src/SkyWeave.App/Assets/skyweave-logo-refined.svg" alt="SkyWeave Logo" width="96" height="96" />
 </p>
 
 <h3 align="center">The Premier Free, Open-Source Real-Weather Engine for Microsoft Flight Simulator 2024</h3>
@@ -15,7 +15,7 @@
   <a href="https://www.youtube.com/@FSMADNESSPILOT"><img src="https://img.shields.io/badge/YouTube-FS%20Madness%20Pilot-EF4444?logo=youtube" alt="FS Madness Pilot YouTube" /></a>
   <a href="https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/michaelmagdy15/FreeWeatherEnhancement?color=38BDF8&label=Latest%20Release" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38BDF8.svg" alt="License: MIT" /></a>
-  <img src="https://img.shields.io/badge/Tests-465%20Passing-10B981.svg" alt="Tests: 465 Passing" />
+  <img src="https://img.shields.io/badge/Tests-466%20Passing-10B981.svg" alt="Tests: 466 Passing" />
   <img src="https://img.shields.io/badge/Platform-MSFS%202024-0284C7.svg" alt="MSFS 2024 Ready" />
   <img src="https://img.shields.io/badge/.NET-8.0-512BD4.svg" alt=".NET 8" />
   <img src="https://img.shields.io/badge/Cost-100%25%20Free%20Forever-10B981.svg" alt="Free Forever" />
@@ -179,12 +179,14 @@ Flying on a laptop, on travel, or with spotty/weak Wi-Fi? SkyWeave's **Offline R
 
 ## 🚀 Quick Start (Under 1 Minute)
 
-1. Download **[`SkyWeave-Setup-0.10.0.exe`](https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases/download/v0.10.0/SkyWeave-Setup-0.10.0.exe)** from the [Releases page](https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases/tag/v0.10.0).
+1. Download **[`SkyWeave-Setup-1.0.0.exe`](https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases/download/v1.0.0/SkyWeave-Setup-1.0.0.exe)** (self-contained Windows x64 installer — **no separate .NET runtime download required**) or the **[portable ZIP (`SkyWeave-1.0.0-win-x64-portable.zip`)](https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases/download/v1.0.0/SkyWeave-1.0.0-win-x64-portable.zip)** from the [v1.0.0 Releases page](https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases/tag/v1.0.0) (with [`SHA256SUMS.txt`](https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases/download/v1.0.0/SHA256SUMS.txt)).
 2. Run the installer:
-   - The installer **automatically detects your MSFS 2024 Community folder** (both Microsoft Store / Game Pass and Steam editions) and installs the in-sim bridge panel (`SkyWeaveWeatherBridge`).
-3. Start **Microsoft Flight Simulator 2024** and enter any flight.
-4. Set simulator weather to **"Custom"** (or select the **"SkyWeave"** preset).
-5. Open **SkyWeave** on your desktop. It will automatically connect via SimConnect and begin smoothly injecting real-world weather!
+   - The setup wizard **automatically reads MSFS 2024 `UserCfg.opt`** (both Microsoft Store / Game Pass and Steam editions, or custom Addons Linker folders) to install the in-sim toolbar panel (`SkyWeaveWeatherBridge`) directly into `Community`.
+3. Start **Microsoft Flight Simulator 2024** and choose your preferred mode in **SkyWeave Settings**:
+   - **Live Preset:** Select **Custom** (or the **SkyWeave** preset) in MSFS weather for full 2-tier Hermite-smoothed HRRR/ICON/GFS/ECMWF + METAR weather injection.
+   - **SkyWeave Direct:** Keep **MSFS Live Weather ON** while running AtmosphereMod 0.8.0 regional METAR haze/cloud anchoring (`C20/T15`), lightning/CB towers, and 6-DOF motion physics.
+   - **Atmosphere Only:** Keep existing sim or 3rd-party weather untouched while running custom AtmosphereMod optical shaders and seasonal×solar lighting presets.
+4. Click **AtmosphereMod v0.8.0 -> Deploy to Community** inside SkyWeave if you want the optical DXIL shader & cloud/haze anchoring upgrade.
 
 *For detailed guidance, see the [Beta Tester Quick-Start Guide](BETA_TESTING.md).*
 

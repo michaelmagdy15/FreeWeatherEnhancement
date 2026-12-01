@@ -26,6 +26,9 @@ public class NimboTuneParityWave2Tests
                 new StationFinder(), new HazardAggregator());
             using var engine = new WeatherEngine(pipeline, atmosphereModService: atmoSvc);
 
+            var changedEvents = new List<SkyWeaveOperationMode>();
+            engine.OperationModeChanged += (_, m) => changedEvents.Add(m);
+
             engine.SetOperationMode(SkyWeaveOperationMode.SkyWeaveDirect);
             Assert.Equal(SkyWeaveOperationMode.SkyWeaveDirect, engine.OperationMode);
             Assert.True(engine.PassiveMode);
@@ -40,6 +43,13 @@ public class NimboTuneParityWave2Tests
             engine.SetOperationMode(SkyWeaveOperationMode.LivePreset);
             Assert.Equal(SkyWeaveOperationMode.LivePreset, engine.OperationMode);
             Assert.False(engine.PassiveMode);
+
+            Assert.Equal(new[]
+            {
+                SkyWeaveOperationMode.SkyWeaveDirect,
+                SkyWeaveOperationMode.AtmosphereOnly,
+                SkyWeaveOperationMode.LivePreset
+            }, changedEvents);
         }
         finally
         {

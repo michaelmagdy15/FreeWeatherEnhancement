@@ -201,6 +201,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         _weatherEngine.PassiveDataReceived += OnPassiveData;
         _weatherEngine.ErrorOccurred += OnError;
         _weatherEngine.WprGenerated += OnWprGenerated;
+        _weatherEngine.OperationModeChanged += OnOperationModeChanged;
         _weatherEngine.SourceHealth.HealthChanged += () => RunOnUIThread(() =>
             Settings.RefreshSourceHealth(_weatherEngine.SourceHealth.GetSnapshot()));
 
@@ -216,6 +217,8 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         _simConnect.TrafficUpdated += OnTrafficUpdated;
 
         LoadSettings();
+        Connection.OperationModeId = _weatherEngine.OperationMode.ToString();
+        Connection.OperationModeBadgeText = SkyWeaveOperationModeInfo.GetShortBadge(_weatherEngine.OperationMode);
         ApplyInjectionSettings();
         ApplySkyAnchorSettings();
         ReapplyDisplayUnits();
@@ -1218,8 +1221,9 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         _efbProvider?.SetStructuralIcePercent(Math.Max(0, telemetry.StructuralIcePercent));
 
         // Evaluate 6-DOF Airframe Physics (Wake Vortex Roll, Microburst Windshear, Dryden Spectral CAT)
+        // AtmosphereOnly preserves simulator atmosphere + airframe untouched (optics only).
         var pos = _simConnect.GetAircraftPosition();
-        if (Connection.IsInjecting && !telemetry.IsOnGround && pos.HasValue && state != null)
+        if (Connection.IsInjecting && _weatherEngine.OperationMode != SkyWeaveOperationMode.AtmosphereOnly && !telemetry.IsOnGround && pos.HasValue && state != null)
         {
             var aglFeet = pos.Value.AltitudeFeet - telemetry.GroundAltitudeFeet;
             var airframeProfile = ParseAirframeProfile(Injection.AirframeProfile);
@@ -1612,6 +1616,23 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
+    private void OnOperationModeChanged(object? sender, SkyWeaveOperationMode mode)
+    {
+        RunOnUIThread(() =>
+        {
+            var modeId = mode.ToString();
+            if (!string.Equals(Settings.OperationMode, modeId, StringComparison.Ordinal))
+            {
+                Settings.OperationMode = modeId;
+            }
+            Connection.OperationModeId = modeId;
+            Connection.OperationModeBadgeText = SkyWeaveOperationModeInfo.GetShortBadge(mode);
+            PushAtmosphereModSettingsToSim();
+            UpdateEfbStatus();
+            AppendLog($"[MODE] Active mode: {SkyWeaveOperationModeInfo.GetDisplayName(mode)}");
+        });
+    }
+
     private void OnConnected(object? sender, EventArgs e)
     {
         RunOnUIThread(() =>
@@ -1619,8 +1640,11 @@ public partial class MainViewModel : ViewModelBase, IDisposable
             EnsureInjectorInitialized();
             Connection.IsConnected = true;
             UpdateEfbStatus();
-            Connection.StatusText = "Connected to MSFS";
-            AppendLog("Connected to MSFS 2024 via SimConnect");
+            Connection.StatusText = string.IsNullOrWhiteSpace(_simConnect.ConnectedSimName)
+                ? "Connected to MSFS"
+                : $"Connected ({_simConnect.ConnectedSimName})";
+            AppendLog($"Connected to MSFS 2024 via SimConnect ({_simConnect.ConnectedSimName ?? "MSFS"} {_simConnect.ConnectedSimVersion ?? ""})".Trim());
+            PushAtmosphereModSettingsToSim();
 
             if (!Connection.IsInjecting && !Connection.IsPassiveMode)
             {
@@ -1847,6 +1871,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         SaveSettings();
+        _weatherEngine.OperationModeChanged -= OnOperationModeChanged;
         _clockTimer?.Dispose();
         _networkDetector?.Dispose();
         _onlineTrafficFetcher?.Dispose();

@@ -67,6 +67,7 @@ public class TestWeatherDataProvider : IWeatherDataProvider
             Longitude = -73.7787,
             AltitudeFeet = 5000,
             StationId = "KJFK",
+            OperationMode = _operationMode.ToString(),
             State = state,
             Atis = new VatsimAtisInfo
             {

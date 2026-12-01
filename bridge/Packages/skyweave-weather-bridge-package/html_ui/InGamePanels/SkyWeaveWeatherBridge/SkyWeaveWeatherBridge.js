@@ -20,7 +20,17 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
         this.presetSeen = false;
         this.presetModeSwitched = false;
         this.isMinimized = false;
+        this.operationMode = "LivePreset";
         this._coherentPatchedV7 = true;
+    }
+
+    shouldApplySnapshotPreset(snap) {
+        return Boolean(
+            snap &&
+            snap.state &&
+            snap.isInjecting !== false &&
+            (!snap.operationMode || snap.operationMode === "LivePreset")
+        );
     }
 
     connectedCallback() {
@@ -276,13 +286,36 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
                     if (xhr.status === 200) {
                         try {
                             const snap = JSON.parse(xhr.responseText);
+                            this.operationMode = snap.operationMode || "LivePreset";
                             if (typeof snap.isFrozen === "boolean") {
                                 this.isFrozen = snap.isFrozen;
                                 this.syncFreezeUi();
                             }
-                            if (snap && snap.state && snap.sequenceNumber !== this.lastHttpSeq && snap.isInjecting !== false) {
-                                this.lastHttpSeq = snap.sequenceNumber;
-                                this.applyWeatherPayload(snap.state, "HTTP-Poll #" + snap.sequenceNumber);
+                            if (this.shouldApplySnapshotPreset(snap)) {
+                                if (snap.sequenceNumber !== this.lastHttpSeq) {
+                                    this.lastHttpSeq = snap.sequenceNumber;
+                                    this.applyWeatherPayload(snap.state, "HTTP-Poll #" + snap.sequenceNumber);
+                                }
+                            } else if (snap && snap.state) {
+                                // SkyWeaveDirect & AtmosphereOnly preserve MSFS Live/3rd-party weather untouched.
+                                this.targetPreset = null;
+                                if (snap.sequenceNumber !== this.lastHttpSeq || this.weatherState !== snap.state) {
+                                    this.lastHttpSeq = snap.sequenceNumber;
+                                    this.weatherState = snap.state;
+                                    this.rawMetar = (snap.state && snap.state.rawMetar) || this.rawMetar || "";
+                                    const badgeText = this.operationMode === "AtmosphereOnly"
+                                        ? "ATMO ONLY"
+                                        : this.operationMode === "SkyWeaveDirect"
+                                            ? "DIRECT"
+                                            : "STANDBY";
+                                    this.updateStatus("ready", badgeText);
+                                    if (!this.isMinimized) {
+                                        this.renderActiveTab();
+                                        this.renderStationBar();
+                                    } else {
+                                        this.renderShell();
+                                    }
+                                }
                             }
                         } catch (e) {}
                     }
@@ -453,15 +486,33 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
                 throw new Error("Unsupported SkyWeave weather message");
             }
 
-            const targetPreset = this.applyWeatherPayload(message.state, "CommBus #" + (this.eventCount + 1));
-            acknowledgement.accepted = true;
+            if (message.operationMode) {
+                this.operationMode = message.operationMode;
+            }
+            if (message.operationMode && message.operationMode !== "LivePreset") {
+                this.targetPreset = null;
+                this.weatherState = message.state;
+                this.rawMetar = message.state.rawMetar || this.rawMetar || "";
+                acknowledgement.accepted = true;
+                acknowledgement.applied = { listenerStatus: this.operationMode === "AtmosphereOnly" ? "ATMO ONLY" : "DIRECT" };
+                this.updateStatus("ready", acknowledgement.applied.listenerStatus);
+                if (!this.isMinimized) {
+                    this.renderActiveTab();
+                    this.renderStationBar();
+                } else {
+                    this.renderShell();
+                }
+            } else {
+                const targetPreset = this.applyWeatherPayload(message.state, "CommBus #" + (this.eventCount + 1));
+                acknowledgement.accepted = true;
 
-            if (targetPreset && targetPreset.oSettings) {
-                acknowledgement.applied = {
-                    temp: targetPreset.oSettings.dvMSLGLTemperature ? targetPreset.oSettings.dvMSLGLTemperature.value : null,
-                    press: targetPreset.oSettings.dvMSLPressure ? targetPreset.oSettings.dvMSLPressure.value : null,
-                    listenerStatus: this.lastListenerStatus || "PENDING"
-                };
+                if (targetPreset && targetPreset.oSettings) {
+                    acknowledgement.applied = {
+                        temp: targetPreset.oSettings.dvMSLGLTemperature ? targetPreset.oSettings.dvMSLGLTemperature.value : null,
+                        press: targetPreset.oSettings.dvMSLPressure ? targetPreset.oSettings.dvMSLPressure.value : null,
+                        listenerStatus: this.lastListenerStatus || "PENDING"
+                    };
+                }
             }
         } catch (error) {
             this.errorCount++;
@@ -802,12 +853,14 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
     }
 
     resolveModeBadge(s) {
-        if (!s) return { label: "LIVE", cls: "" };
+        if (this.operationMode === "SkyWeaveDirect") return { label: "DIRECT", cls: "" };
+        if (this.operationMode === "AtmosphereOnly") return { label: "ATMO ONLY", cls: "" };
+        if (!s) return { label: "LIVE PRESET", cls: "" };
         if (s.isSandbox) return { label: "SANDBOX", cls: "sandbox" };
         if (s.isHistorical) return { label: "HISTORICAL", cls: "hist" };
         const src = String(s.sourceModelName || "");
         if (src.indexOf("[OFFLINE") !== -1) return { label: "OFFLINE", cls: "offline" };
-        return { label: "LIVE", cls: "" };
+        return { label: "LIVE PRESET", cls: "" };
     }
 
     setupDraggable() {

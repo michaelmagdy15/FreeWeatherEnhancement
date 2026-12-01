@@ -150,5 +150,15 @@ test('buildCoherentPreset converts ratios to 0..100, honors Hybrid m/s nativeSpd
     // Sea-level temperature anchored: 20 C + 0.0065 * (5000 * 0.3048) = 29.906 C
     assert.ok(Math.abs(coherent.oSettings.dvMSLGLTemperature.value - (20 + 0.0065 * 5000 * 0.3048)) < 1e-4);
 });
+test('shouldApplySnapshotPreset honors 3-mode routing and skips preset overwrites in Direct/AtmoOnly', () => {
+    const b = new Bridge();
+    const state = { stationId: 'KJFK', temperatureCelsius: 18 };
+    assert.equal(b.shouldApplySnapshotPreset({ state, isInjecting: true, operationMode: 'LivePreset' }), true);
+    assert.equal(b.shouldApplySnapshotPreset({ state, isInjecting: true }), true);
+    assert.equal(b.shouldApplySnapshotPreset({ state, isInjecting: true, operationMode: 'SkyWeaveDirect' }), false);
+    assert.equal(b.shouldApplySnapshotPreset({ state, isInjecting: true, operationMode: 'AtmosphereOnly' }), false);
+    assert.equal(b.shouldApplySnapshotPreset({ state, isInjecting: false, operationMode: 'LivePreset' }), false);
+});
+
 
 

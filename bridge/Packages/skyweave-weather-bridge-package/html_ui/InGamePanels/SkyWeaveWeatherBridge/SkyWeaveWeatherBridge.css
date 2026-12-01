@@ -1,23 +1,23 @@
 :root {
-    --bg-main: #0A0E17;
-    --bg-panel: rgba(19, 27, 46, 0.96);
-    --bg-card: #131B2E;
-    --bg-card-hover: #1C2740;
+    --bg-main: #080C14;
+    --bg-panel: rgba(17, 25, 42, 0.96);
+    --bg-card: #11192A;
+    --bg-card-hover: #18233A;
     --bg-card-active: rgba(56, 189, 248, 0.14);
-    --border-subtle: #26334D;
-    --border-bright: #334568;
+    --border-subtle: #23324D;
+    --border-bright: #33486E;
     --border-cyan: rgba(56, 189, 248, 0.45);
     --cyan: #38BDF8;
-    --cyan-glow: rgba(56, 189, 248, 0.35);
+    --cyan-glow: rgba(56, 189, 248, 0.25);
     --blue: #3B82F6;
     --green: #22C55E;
-    --green-glow: rgba(34, 197, 94, 0.4);
-    --amber: #F59E0B;
+    --green-glow: rgba(34, 197, 94, 0.35);
+    --amber: #F5A623;
     --red: #EF4444;
     --magenta: #D946EF;
-    --text-primary: #F8FAFC;
-    --text-secondary: #94A3B8;
-    --text-muted: #64748B;
+    --text-primary: #F4F7FB;
+    --text-secondary: #A6B5CB;
+    --text-muted: #7E91AD;
     --font-mono: "Consolas", "Roboto Mono", "Courier New", monospace;
     --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Roboto", sans-serif;
 }
@@ -226,12 +226,12 @@ skyweave-weather-bridge.mini-hud-mode {
     justify-content: center;
     width: 24px;
     height: 24px;
-    background: linear-gradient(135deg, #00d2d3, #2e86de);
-    border-radius: 4px;
-    color: #fff;
+    background: #142640;
+    border: 1px solid var(--border-cyan);
+    border-radius: 5px;
+    color: var(--cyan);
     font-weight: 800;
-    font-size: 13px;
-    box-shadow: 0 0 8px var(--cyan-glow);
+    font-size: 12px;
 }
 
 .brand-title {
@@ -294,7 +294,7 @@ skyweave-weather-bridge.mini-hud-mode {
 }
 
 .btn-expand {
-    background: linear-gradient(135deg, rgba(0, 210, 211, 0.25), rgba(46, 134, 222, 0.25));
+    background: #142640;
     border-color: var(--cyan);
     color: var(--cyan);
 }
@@ -486,12 +486,11 @@ skyweave-weather-bridge.mini-hud-mode {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: linear-gradient(135deg, rgba(0, 210, 211, 0.12), rgba(46, 134, 222, 0.08));
+    background: #142238;
     border: 1px solid var(--border-cyan);
     border-radius: 6px;
     padding: 10px 14px;
     margin-bottom: 10px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
 }
 
 /* Compact preflight strip: source freshness and bridge state are visible before

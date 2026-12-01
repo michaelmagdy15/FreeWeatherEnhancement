@@ -39,6 +39,13 @@
                                            Foreground="{Binding WeatherDisplay.FlightCategory, Converter={StaticResource FlightCategoryToBrush}}"
                                            Text="{Binding WeatherDisplay.FlightCategory}" />
                             </Border>
+                            <Border Margin="8,0,0,0" Padding="7,3" CornerRadius="5"
+                                    Background="{StaticResource AccentSkySoftBrush}"
+                                    BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1">
+                                <TextBlock Style="{StaticResource MonoValueText}" FontSize="10.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentAmberBrush}"
+                                           Text="{Binding Connection.OperationModeBadgeText}" />
+                            </Border>
                             <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12.5"
                                        Foreground="{StaticResource TextSecondaryBrush}"
                                        Text="{Binding WeatherDisplay.StationNameDisplay}" />
