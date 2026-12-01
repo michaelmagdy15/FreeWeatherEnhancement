@@ -20,7 +20,7 @@ terrain, ch_sky's cubemap):
      (CloudParams C0-C34);
   3. add our ModParams cbuffer (b0 space50, the injected root constants) to the
      resource metadata and load the tunables at the entry point; for the
-     clouds also CloudParams (b1 space50, compute only);
+     clouds also CloudParams (b1 space50, the injected root CBV, compute only);
   4. assemble with dxil_assemble.py (dxcompiler.dll in this process; validated
      and signed by dxil.dll).
 Every match is asserted, so a sim update that changes the code fails loudly
@@ -68,11 +68,15 @@ REFERENCE_OZONE = (2.830e-3, 1.623e-3, 0.033e-3)
 BROWN_HAZE_TINT = (0.15, 0.3, 0.6)
 BACKSCATTER_G = -0.4
 AEROSOL_SPECTRAL_LOG2 = (-0.30610, 0.0, 0.32193)
-MOD_SPACE = 50
+MOD_SPACE = 50  # the register space of the mod's bindings; the installer's --renodx: another, through patch_all
 MOD_PARAMS_SIZE = 64
 # C0..C35 at b1 space50, compute only (C32 also reaches the shaders as a ModParams bit; C35 too, to the
-# forward pass: FOG_TINT_BIT)
-CLOUD_PARAMS_SIZE = 144
+# forward pass: FOG_TINT_BIT). A root CBV: a slot of the add-on's ring (kCloudSettingsSlotBytes), so it can grow
+# with the add-on's slot without touching the root signature. After C0..C35 (CLOUD_TUNABLES_SIZE) the cloud
+# constants the add-on computes from them (cloud_constant_lines, CLOUD_CONSTANTS); CLOUD_PARAMS_SIZE, the whole,
+# is set at the end of this file, from them.
+CLOUD_TUNABLES_SIZE = 144
+CLOUD_SETTINGS_SLOT_BYTES = 1024
 
 LOG2E = "0x3FF7154760000000"
 NEG_LOG2E = "0xBFF7154760000000"
@@ -241,10 +245,9 @@ def prologue_lines() -> list[str]:
 
 
 def cloud_prologue_lines() -> list[str]:
-    """Load the cloud tunables (CloudParams, b1 space50, compute only) and derive
-    the forward lobe's constants (weight = C0 * C2 in 0..0.5, g = C1 in 0..0.99),
-    the multiple-scattering ones (C3-C5, apply_cloud_ms) and the shape, glory
-    and aircraft-shadow ones (C6-C15, apply_cloud_shape)."""
+    """Load the cloud tunables (CloudParams, b1 space50: the add-on's root CBV, compute only): C0..C35, and the
+    cloud constants the add-on computed from them (cloud_constant_lines' float values, CLOUD_CONSTANTS); then the
+    rest of those lines (the switches: i1 values) from them, and the tilt view's bit (ModParams)."""
     t = "%dx.types.CBufRet.f32"
     lines = [
         f"  %mod.ch = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind "
@@ -254,9 +257,34 @@ def cloud_prologue_lines() -> list[str]:
     ]
     for r in range(CLOUD_PARAMS_SIZE // 16):
         lines.append(f"  %mod.cr{r} = call {t} @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %mod.cah, i32 {r})")
-    for n in range(CLOUD_PARAMS_SIZE // 4):
+    for n in range(CLOUD_TUNABLES_SIZE // 4):
         lines.append(f"  %mod.C{n} = extractvalue {t} %mod.cr{n // 4}, {n % 4}")
+    base = CLOUD_TUNABLES_SIZE // 4
+    for k, name in enumerate(CLOUD_CONSTANTS):
+        lines.append(f"  {name} = extractvalue {t} %mod.cr{(base + k) // 4}, {(base + k) % 4}")
+    lines += [l for l in cloud_constant_lines() if constant_name(l) not in CLOUD_CONSTANTS]
     lines += [
+        f"  %mod.tvf = extractvalue {t} %mod.oz.r, 0",
+        "  %mod.tvb = bitcast float %mod.tvf to i32",
+        f"  %mod.tvt = and i32 %mod.tvb, {DEBUG_CLOUD_TILT}",
+        "  %mod.tilton = icmp ne i32 %mod.tvt, 0",
+        "  %mod.tvon = or i1 %mod.cplon, %mod.tilton",
+    ]
+    return lines
+
+
+# ---- The cloud constants: what the cloud shaders derive from C0..C35 alone, computed by the add-on on the CPU
+# (addon/src/cloud_constants.h, generated from these lines by tools/gen_cloud_constants.py) and read from the cloud
+# cbuffer after C0..C35, instead of computed in every thread. On RDNA 3, which has no scalar float maths, every such
+# value the view march uses held a vector register through the whole march (2026-11-19, RGA: 37 of them; 162 -> 140
+# registers simulated, 4 -> 5 waves per SIMD). The float values are the constants (CLOUD_CONSTANTS, in this order);
+# the shaders compute the rest (the switches) from them. Only C0..C35, literals and earlier lines in here.
+def cloud_constant_lines() -> list[str]:
+    """The forward lobe's constants (weight = C0 * C2 in 0..0.5, g = C1 in 0..0.99), the multiple-scattering ones
+    (C3-C5, apply_cloud_ms), the shape, glory and aircraft-shadow ones (C6-C15, apply_cloud_shape; the shadow's
+    capsule radii, shadow_pixel_lines), the optical thickness and in-cloud fog (C16-C19, C33, C34), the surface
+    detail (C28-C31) and the cloud types' (C23-C27, apply_cloud_types)."""
+    lines = [
         "  %mod.cmix = call float @dx.op.unary.f32(i32 7, float %mod.C0)",
         "  %mod.cw0 = call float @dx.op.binary.f32(i32 35, float %mod.C2, float 0.000000e+00)",
         "  %mod.cw1 = call float @dx.op.binary.f32(i32 36, float %mod.cw0, float 5.000000e-01)",
@@ -294,6 +322,13 @@ def cloud_prologue_lines() -> list[str]:
         "  %mod.cfon1 = fcmp fast ogt float %mod.cmix, 0.000000e+00",
         "  %mod.cfon = and i1 %mod.cfon0, %mod.cfon1",
         "  %mod.cfk = select i1 %mod.cfon, float %mod.cfr, float 2.500000e-01",
+        # plane-cloud light (experiment, apply_cloud_tilt_view): C0 * sat(C36), which arrives as C35's slot
+        "  %mod.cpl0 = call float @dx.op.unary.f32(i32 7, float %mod.C35)",
+        "  %mod.cpl = fmul fast float %mod.cmix, %mod.cpl0",
+        "  %mod.cploff = fcmp fast ole float %mod.cpl, 0.000000e+00",
+        # ... its code runs only while it's on (guard_run): cplon; its march sums also with the tilt view's bit
+        # (cloud_prologue_lines: tvon)
+        "  %mod.cplon = xor i1 %mod.cploff, true",
         # build-up of bounced light (apply_cloud_shape): strength C0 * C6, depth C7 (m, 100 if <= 0)
         "  %mod.cpw0 = call float @dx.op.unary.f32(i32 7, float %mod.C6)",
         "  %mod.cpw = fmul fast float %mod.cmix, %mod.cpw0",
@@ -389,7 +424,145 @@ def cloud_prologue_lines() -> list[str]:
         "  %mod.cff = fdiv fast float 1.000000e+03, %mod.cfp",
         "  %mod.cfol = call float @dx.op.unary.f32(i32 23, float %mod.cff)",
     ]
+    # the aircraft shadow's capsule radii (shadow_pixel_lines): the body's in lengths, the rest in spans
+    for i, (_, _, r, unit, *_) in enumerate(SHADOW_CAPSULES):
+        lines.append(f"  %mod.cshr{i} = fmul fast float {'%mod.cshlf' if unit == 'L' else '%mod.cshspan'}, {f32(r)}")
+    # the cloud types (apply_cloud_types): their strength S = C0 C23, the view ramp's sharpening without them
+    # (ce0) and with them for cumulus (ce1), the optical profile's exponent to blend toward (gk), and per type
+    # (stratocumulus, stratus, altocumulus, altostratus: C24-C27) the thinning (k{c}na) and the base (k{c}b)
+    lines += [
+        "  %mod.ty.s0 = call float @dx.op.unary.f32(i32 7, float %mod.C23)",
+        "  %mod.ty.S = fmul fast float %mod.cmix, %mod.ty.s0",
+        "  %mod.ty.son = fcmp fast ogt float %mod.ty.S, 0.000000e+00",
+        "  %mod.ty.nS = fsub fast float 1.000000e+00, %mod.ty.S",
+        "  %mod.ty.ce0 = fmul fast float %mod.ce, %mod.ty.nS",
+        f"  %mod.ty.cm0 = fmul fast float %mod.cmix, {f32(TYPES_CU_EDGE_MIN)}",
+        "  %mod.ty.cm = call float @dx.op.binary.f32(i32 35, float %mod.ce, float %mod.ty.cm0)",
+        "  %mod.ty.ce1 = fmul fast float %mod.ty.S, %mod.ty.cm",
+        "  %mod.ty.gk = fsub fast float 1.000000e+00, %mod.cog",
+    ]
+    for c in range(4):
+        p = f"%mod.ty.k{c}"
+        lines += [
+            f"  {p}t = call float @dx.op.unary.f32(i32 7, float %mod.C{24 + c})",
+            f"  {p}n = fsub fast float 1.000000e+00, {p}t",
+            f"  {p}a = fmul fast float %mod.ty.S, {p}n",
+            f"  {p}na = fmul fast float {p}a, {f32(-TYPES_SCALE[c])}",  # thickness
+            f"  {p}b = fmul fast float %mod.ty.S, {f32(TYPES_BASE_MIX[c] * TYPES_SCALE[c])}",  # base
+        ]
     return lines
+
+
+CONSTANT_DEF = re.compile(r"^\s*(%[\w.]+) = (.*)$")
+
+
+def constant_name(line: str) -> str:
+    return CONSTANT_DEF.match(line)[1]
+
+
+def cloud_constant_names() -> list[str]:
+    """The float values of cloud_constant_lines (the constants the add-on computes), in order; checks that the lines
+    use only C0..C35, literals and earlier lines, and only the operations gen_cloud_constants.py knows."""
+    names, defined = [], set()
+    for line in cloud_constant_lines():
+        m = CONSTANT_DEF.match(line)
+        need(m and m[1] not in defined, f"cloud constants: {line.strip()}")
+        rhs = re.sub(r"@dx\.op\.\w+\.f32\(i32 \d+, ", "(", m[2])
+        for v in re.findall(r"%[\w.]+", rhs):
+            need(re.fullmatch(r"%mod\.C\d+", v) and int(v[6:]) < CLOUD_TUNABLES_SIZE // 4 or v in defined,
+                 f"cloud constants: {m[1]} uses {v}")
+        need(re.match(r"(call float @dx\.op\.(unary|binary|tertiary)\.f32\(i32 (7|12|13|21|23|24|35|36|46), |"
+                      r"f(mul|add|sub|div) fast float |select i1 \S+, float |fcmp fast (ole|olt|ogt|oge) float |"
+                      r"(and|or|xor) i1 )", m[2]), f"cloud constants: {m[1]}: an operation the generator can't do")
+        defined.add(m[1])
+        if re.match(r"(call float|f(mul|add|sub|div) fast float|select i1 \S+, float)", m[2]):
+            names.append(m[1])
+    return names
+
+
+def eval_cloud_constants(c) -> dict:
+    """cloud_constant_lines evaluated in float32 for the tunables c (C0..C35; missing ones 0): every value by name
+    (the tests' reference, and gen_cloud_constants.py's check of the add-on's C++)."""
+    import numpy as np
+    f = np.float32
+    env = {f"%mod.C{n}": f(c[n] if n < len(c) else 0.0) for n in range(CLOUD_TUNABLES_SIZE // 4)}
+
+    def val(tok):
+        tok = tok.strip()
+        return env[tok] if tok.startswith("%") else f(literal_value(tok))
+    unary = {7: lambda a: f(min(max(a, 0.0), 1.0)), 12: lambda a: f(np.cos(a)), 13: lambda a: f(np.sin(a)),
+             21: lambda a: f(np.exp2(a)), 23: lambda a: f(np.log2(a)) if a > 0 else f(-np.inf),
+             24: lambda a: f(np.sqrt(a))}
+    with np.errstate(all="ignore"):
+        for line in cloud_constant_lines():
+            name, rhs = CONSTANT_DEF.match(line).groups()
+            if m := re.match(r"call float @dx\.op\.(unary|binary|tertiary)\.f32\(i32 (\d+), (.*)\)$", rhs):
+                op, a = int(m[2]), [val(x) for x in re.findall(r"float ([^,)]+)", m[3])]
+                env[name] = (unary[op](a[0]) if m[1] == "unary" else
+                             f(max(a[0], a[1])) if op == 35 else f(min(a[0], a[1])) if op == 36 else
+                             f(f(a[0] * a[1]) + a[2]))
+            elif m := re.match(r"f(mul|add|sub|div) fast float (\S+), (\S+)$", rhs):
+                a, b = val(m[2].rstrip(",")), val(m[3])
+                env[name] = f({"mul": a * b, "add": a + b, "sub": a - b, "div": a / b}[m[1]])
+            elif m := re.match(r"select i1 (\S+), float (\S+), float (\S+)$", rhs):
+                env[name] = val(m[2].rstrip(",")) if env[m[1].rstrip(",")] else val(m[3])
+            elif m := re.match(r"fcmp fast (\w+) float (\S+), (\S+)$", rhs):
+                a, b = val(m[2].rstrip(",")), val(m[3])
+                env[name] = {"ole": a <= b, "olt": a < b, "ogt": a > b, "oge": a >= b}[m[1]]
+            elif m := re.match(r"(and|or|xor) i1 (\S+), (\S+)$", rhs):
+                a = bool(env[m[2].rstrip(",")])
+                b = True if m[3] == "true" else False if m[3] == "false" else bool(env[m[3]])
+                env[name] = {"and": a and b, "or": a or b, "xor": a != b}[m[1]]
+            else:
+                raise PatchError(f"cloud constants: can't evaluate {line.strip()}")
+    return env
+
+
+def cloud_cbuffer(c):
+    """The cloud cbuffer (b1 space50) as the add-on writes it for the tunables c: C0..C35, then the constants
+    (CLOUD_CONSTANTS), as rows of 4 (a numpy array, for the tests' evaluator)."""
+    import numpy as np
+    out = np.zeros((CLOUD_PARAMS_SIZE // 16, 4))
+    flat = out.reshape(-1)
+    flat[:min(len(c), CLOUD_TUNABLES_SIZE // 4)] = list(c)[:CLOUD_TUNABLES_SIZE // 4]
+    env = eval_cloud_constants(c)
+    for k, name in enumerate(CLOUD_CONSTANTS):
+        flat[CLOUD_TUNABLES_SIZE // 4 + k] = env[name]
+    return out
+
+
+UNIFORM_CALL = re.compile(r"call \S+ @dx\.op\.(?:unary|binary|tertiary|dot[234]|cbufferLoadLegacy|createHandleFromBinding"
+                          r"|createHandle|annotateHandle|waveReadLaneFirst)\.?")
+TYPE_TOKEN = re.compile(r"%(?:dx\.types|struct|CBuffer|\"class)")
+
+
+def check_uniform_reads(text: str) -> None:
+    """Every WaveReadLaneFirst (Emitter.uniform) must read a value that is the same in every thread: computed only
+    from cbuffers and literals. Elsewhere it would give every thread its wave's first one."""
+    defs = {m[1]: m[2] for m in re.finditer(r"^\s+(%[\w.$-]+) = (.*?)(?:\s+;.*)?$", text, re.M)}
+    memo = {}
+
+    def uniform(v):
+        todo = [v]
+        while todo:  # (iterative: chains run deep)
+            n = todo.pop()
+            if n in memo:
+                continue
+            rhs = defs.get(n)
+            if rhs is None or rhs.startswith("phi ") or rhs.startswith("call ") and not UNIFORM_CALL.match(rhs):
+                memo[n] = False
+                continue
+            uses = [u for u in re.findall(r"%[\w.$-]+", rhs) if not TYPE_TOKEN.match(u)]
+            if rhs.startswith("call float @dx.op.waveReadLaneFirst"):
+                uses = []
+            pending = [u for u in uses if u not in memo]
+            if pending:
+                todo += [n] + pending
+                continue
+            memo[n] = all(memo[u] for u in uses)
+        return memo[v]
+    for m in re.finditer(r"@dx\.op\.waveReadLaneFirst\.f32\(i32 118, float (%[\w.$-]+)\)", text):
+        need(uniform(m[1]), f"WaveReadLaneFirst of {m[1]}, which isn't the same in every thread")
 
 
 def finish(ir: Ir, cloud: bool = False, debug_uav: bool = False) -> str:
@@ -453,6 +626,13 @@ def finish(ir: Ir, cloud: bool = False, debug_uav: bool = False) -> str:
     if "@dx.op.textureLoad.f32(" in text and "dx.op.textureLoad.f32" not in attrs:
         extra.append("declare %dx.types.ResRet.f32 @dx.op.textureLoad.f32(i32, %dx.types.Handle, i32, i32, i32, i32, "
                      f"i32, i32, i32) {readonly}")
+    wave_ops = "@dx.op.waveReadLaneFirst.f32(" in text and "dx.op.waveReadLaneFirst.f32" not in attrs
+    if wave_ops:  # (Emitter.uniform)
+        check_uniform_reads(text)
+        if "nounwind" not in groups:
+            groups["nounwind"] = f"#{max(int(g[1:]) for g in groups.values()) + 1}"
+            text += f"\nattributes {groups['nounwind']} = {{ nounwind }}\n"
+        extra.append(f"declare float @dx.op.waveReadLaneFirst.f32(i32, float) {groups['nounwind']}")
     if "@dx.op.getDimensions(" in text and "dx.op.getDimensions" not in attrs:
         extra.append(f"declare %dx.types.Dimensions @dx.op.getDimensions(i32, %dx.types.Handle, i32) {readonly}")
     if "@dx.op.rawBufferLoad.f32(" in text and "dx.op.rawBufferLoad.f32" not in attrs:
@@ -558,6 +738,13 @@ def finish(ir: Ir, cloud: bool = False, debug_uav: bool = False) -> str:
         need(len(flags) == 1, f"{len(flags)} shader-flag entries")
         f = flags[0]
         text = text[:f.start(1)] + str(int(f[1]) | 0x2000000) + text[f.end(1):]
+
+    if wave_ops:
+        # ... and wave intrinsics (WaveOps)
+        flags = list(re.finditer(r"!\{i32 0, i64 (\d+)", text))
+        need(len(flags) == 1, f"{len(flags)} shader-flag entries")
+        f = flags[0]
+        text = text[:f.start(1)] + str(int(f[1]) | 0x80000) + text[f.end(1):]
 
     return text
 
@@ -760,6 +947,47 @@ def guard_block(ir: Ir, at: int, cond: str, body: list[str], outputs: dict, tag:
                 edits.append((i, [new]))
             i += 1
     return lines, names, edits
+
+
+def guard_run(ir: Ir, start: int, end: int, cond: str, tag: str, otherwise: dict | None = None,
+              keep: bool = False) -> dict:
+    """Moves the lines [start, end) of one block behind a branch on cond (guard_block): the values they define
+    that are used elsewhere come out of the join block's phis, as `otherwise` gives them (name -> value; 0 by
+    default) where cond doesn't hold, and their uses elsewhere are renamed to the phis. For code whose result is
+    blended away while its setting is off: off, it's skipped instead of computed. Returns {name: phi}. keep: the
+    phis take the values' own names instead (inside, they're renamed name.g), so nothing outside changes."""
+    body = ir.lines[start:end]
+    need(body and all(re.match(rf"\s+{V} = ", l) and " = phi " not in l for l in body),
+         f"{tag}: lines {start}-{end} aren't one run of values")
+    defined = [re.match(rf"\s+({V}) = ", l)[1] for l in body]
+    rest = "\n".join(ir.lines[:start] + ir.lines[end:])
+    used = [n for n in defined if re.search(rf"{re.escape(n)}(?![\w.])", rest)]
+    otherwise = otherwise or {}
+    need(set(otherwise) <= set(used), f"{tag}: {sorted(set(otherwise) - set(used))} not used outside")
+    inner = {n: f"{n}.g" if keep else n for n in used}
+    if keep and used:
+        pat = re.compile("|".join(rf"{re.escape(n)}(?![\w.])" for n in sorted(used, key=len, reverse=True)))
+        body = [pat.sub(lambda m: inner[m[0]], l) for l in body]
+    outputs = {f"o{k}": (inner[n], otherwise.get(n, "0.000000e+00")) for k, n in enumerate(used)}
+    lines, names, edits = guard_block(ir, start, cond, body, outputs, tag)
+    for i, new in edits:  # (its successors' phis, line for line: before the splice)
+        ir.lines[i:i + 1] = new
+    if keep:  # (the join's phis take the values' own names)
+        phi_of = {f"  {names[f'o{k}']} = phi ": f"  {n} = phi " for k, n in enumerate(used)}
+        lines = [next((l.replace(a, b, 1) for a, b in phi_of.items() if l.startswith(a)), l) for l in lines]
+        ir.lines[start:end] = lines
+        ir.reindex()
+        return {n: n for n in used}
+    ir.lines[start:end] = lines
+    joined = {n: names[f"o{k}"] for k, n in enumerate(used)}
+    for i, line in enumerate(ir.lines):
+        if start <= i < start + len(lines):
+            continue
+        for n, j in joined.items():
+            line = re.sub(rf"{re.escape(n)}(?![\w.])", j, line)
+        ir.lines[i] = line
+    ir.reindex()
+    return joined
 
 
 def haze_field_lines(ir: Ir, at: int, site: dict, tag: str) -> tuple[list, dict, list]:
@@ -1454,6 +1682,13 @@ class Emitter:
     def select(self, cond, a, b):
         return self.new(f"select i1 {cond}, float {self.lit(a)}, float {self.lit(b)}")
 
+    def uniform(self, a):
+        """a, a value that is the same in every thread (from cbuffers and literals only), through WaveReadLaneFirst:
+        AMD's compiler then holds it in a scalar register (v_readfirstlane) instead of one vector register per value,
+        through a loop that uses it (RDNA has no scalar float maths, so whatever the shader computes from cbuffer
+        values lands in vector registers otherwise). Exact for a uniform a, wrong for any other."""
+        return self.new(f"call float @dx.op.waveReadLaneFirst.f32(i32 118, float {self.lit(a)})")
+
     def handle(self, binding, size):
         return self.new(f"call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle {binding}, "
                         f"%dx.types.ResourceProperties {{ i32 13, i32 {size} }})")
@@ -2065,6 +2300,8 @@ NEAR_FOG_FULL_M, NEAR_FOG_OUT_M = 100.0, 300.0
 # dense fog's surface right at the cloud's into bands and blocks.
 NEAR_FOG_DEPTH_M = (25.0, 75.0)
 NEAR_FOG_SIGMA = (1e-4, 5e-4)
+# ... and only above the reported cloud base (FOG_FLOOR, below): from it over this far up (m, linear)
+NEAR_FOG_FLOOR_FADE_M = 30.0
 # Structure inside clouds (C34, apply_cloud_inside): the view march's erosion
 # noise looked up again at these periods (m; each divides 8 km, so the noise
 # frame's 8 km jumps stay whole tiles). The two octaves' difference times
@@ -2139,7 +2376,14 @@ def apply_cloud_optical(ir: Ir) -> str:
     the cloud: times smoothstep over the sample's depth into it
     (NEAR_FOG_DEPTH_M), and only where the sim's extinction is a cloud's
     (NEAR_FOG_SIGMA): the extinction is r sigma' + e c w max(sigma_n -
-    sigma', 0), r the view ramp. The sample is at the end of
+    sigma', 0), r the view ramp. And only above the reported cloud base:
+    w also times sat((h - floor) / NEAR_FOG_FLOOR_FADE_M), the floor from the
+    debug buffer: the generator's from its layers while fresh (LAYER_FLOOR:
+    presets, injected weather), else the nearest METAR's (FOG_FLOOR: live
+    weather), else none. The weather volume's slices are
+    80-110 m thick near the ground, so a low deck can start well below its
+    reported base (OVC004 at EDDF: ~30 m above the field), and the fog took a
+    camera there for the inside of the cloud. The sample is at the end of
     its step near the camera (MSFS jitters it only beyond 40 m), so a pixel
     on the wing integrates exactly the cloud in front of it."""
     v = find_view_extinction(ir)
@@ -2190,7 +2434,12 @@ def apply_cloud_optical(ir: Ir) -> str:
         "  %mod.nf.xx = fmul fast float %mod.nf.x, %mod.nf.x",
         "  %mod.nf.ss = fmul fast float %mod.nf.xx, %mod.nf.x3",
         "  %mod.nf.wo = fsub fast float 1.000000e+00, %mod.nf.ss",
-        "  %mod.nf.lq = fsub fast float 1.000000e+00, %mod.op.iw",
+        "  %mod.nf.lq0 = fsub fast float 1.000000e+00, %mod.op.iw",
+        # ... above the reported cloud base only (FOG_FLOOR; -1e30 without one)
+        f"  %mod.nf.fl0 = fsub fast float {h}, %mod.nfc.h",
+        f"  %mod.nf.fl1 = fmul fast float %mod.nf.fl0, {f32(1.0 / NEAR_FOG_FLOOR_FADE_M)}",
+        "  %mod.nf.fl = call float @dx.op.unary.f32(i32 7, float %mod.nf.fl1)",
+        "  %mod.nf.lq = fmul fast float %mod.nf.lq0, %mod.nf.fl",
         "  %mod.nf.w0 = fmul fast float %mod.nf.wi, %mod.nf.wo",
         "  %mod.nf.w = fmul fast float %mod.nf.w0, %mod.nf.lq",
         "  %mod.nf.d0 = fsub fast float %mod.nf.v, %mod.op.s",
@@ -2215,7 +2464,49 @@ def apply_cloud_optical(ir: Ir) -> str:
     need(new != ir.lines[i], f"{prod}: couldn't substitute the extinction")
     base = new.replace(f"{prod} = ", "%mod.nf.pb = ", 1)
     ir.lines[i:i + 1] = lines + [base, f"  {prod} = fadd fast float %mod.nf.pb, %mod.nf.xe"]
-    return f"cloud optical thickness: {prod} = ramp * {sigma}, altitude {h}; in-cloud fog at distance {t}"
+    # the in-cloud fog's floor, read once at the entry (finish puts the prologue, with %mod.ah, before it): from
+    # the debug buffer while it's bound (DebugCapture bit 6) and the add-on has written one, else -1e30 (none)
+    rr = "%dx.types.ResRet.f32"
+    entry = next(k for k, l in enumerate(ir.lines) if l.startswith("define void @"))
+    ir.lines[entry + 1:entry + 1] = [
+        "  %mod.nfc.r = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %mod.ah, i32 0)",
+        "  %mod.nfc.f = extractvalue %dx.types.CBufRet.f32 %mod.nfc.r, 0",
+        "  %mod.nfc.flags = bitcast float %mod.nfc.f to i32",
+        "  %mod.nfc.b = and i32 %mod.nfc.flags, 64",
+        "  %mod.nfc.bound = icmp ne i32 %mod.nfc.b, 0",
+        f"  %mod.nfc.at = select i1 %mod.nfc.bound, i32 {FOG_FLOOR}, i32 0",
+        "  %mod.nfc.uh = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind "
+        f"{{ i32 0, i32 0, i32 {MOD_SPACE}, i8 1 }}, i32 0, i1 false)",
+        "  %mod.nfc.u = call %dx.types.Handle @dx.op.annotateHandle(i32 216, %dx.types.Handle %mod.nfc.uh, "
+        "%dx.types.ResourceProperties { i32 4107, i32 0 })",
+        f"  %mod.nfc.v = call {rr} @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %mod.nfc.u, i32 %mod.nfc.at, "
+        "i32 undef, i8 3, i32 4)",
+        f"  %mod.nfc.h0 = extractvalue {rr} %mod.nfc.v, 0",
+        f"  %mod.nfc.m0 = extractvalue {rr} %mod.nfc.v, 1",
+        "  %mod.nfc.m = bitcast float %mod.nfc.m0 to i32",
+        f"  %mod.nfc.ok0 = icmp eq i32 %mod.nfc.m, {FOG_FLOOR_MAGIC}",
+        "  %mod.nfc.ok = and i1 %mod.nfc.ok0, %mod.nfc.bound",
+        f"  %mod.nfc.hm = select i1 %mod.nfc.ok, float %mod.nfc.h0, float {f32(-1e30)}",
+        # ... unless the generator's layer family wrote its own lately (LAYER_FLOOR: presets, injected weather)
+        f"  %mod.nfc.lat = select i1 %mod.nfc.bound, i32 {LAYER_FLOOR}, i32 0",
+        f"  %mod.nfc.lv = call {rr} @dx.op.rawBufferLoad.f32(i32 139, %dx.types.Handle %mod.nfc.u, i32 %mod.nfc.lat, "
+        "i32 undef, i8 7, i32 4)",
+        f"  %mod.nfc.lh = extractvalue {rr} %mod.nfc.lv, 0",
+        f"  %mod.nfc.lm0 = extractvalue {rr} %mod.nfc.lv, 1",
+        f"  %mod.nfc.lf0 = extractvalue {rr} %mod.nfc.lv, 2",
+        "  %mod.nfc.lm = bitcast float %mod.nfc.lm0 to i32",
+        "  %mod.nfc.lf = bitcast float %mod.nfc.lf0 to i32",
+        "  %mod.nfc.now = lshr i32 %mod.nfc.flags, 16",
+        "  %mod.nfc.age0 = sub i32 %mod.nfc.now, %mod.nfc.lf",
+        "  %mod.nfc.age = and i32 %mod.nfc.age0, 65535",
+        f"  %mod.nfc.fresh = icmp ule i32 %mod.nfc.age, {LAYER_FLOOR_FRESH_FRAMES}",
+        f"  %mod.nfc.lok0 = icmp eq i32 %mod.nfc.lm, {LAYER_FLOOR_MAGIC}",
+        "  %mod.nfc.lok1 = and i1 %mod.nfc.lok0, %mod.nfc.fresh",
+        "  %mod.nfc.lok = and i1 %mod.nfc.lok1, %mod.nfc.bound",
+        "  %mod.nfc.h = select i1 %mod.nfc.lok, float %mod.nfc.lh, float %mod.nfc.hm",
+    ]
+    return (f"cloud optical thickness: {prod} = ramp * {sigma}, altitude {h}; in-cloud fog at distance {t}, "
+            f"floor at {FOG_FLOOR:#x}")
 
 
 def dominating_lines(ir: Ir, at: int) -> set:
@@ -3271,6 +3562,7 @@ def apply_cloud_shape(ir: Ir) -> str:
     need(ir.defs[t] < min(ir.defs[a] for a in ms["adds"]), f"{t}: defined after the sun phase")
     pix_em = Emitter("shp")
     pix = shadow_pixel_lines(pix_em, dirs, light)
+    reach = shadow_reach_pixel_lines(pix_em, pix, ms["cos"], dirs, light)
     map_em = Emitter("shm")
     mp = shadow_map_pixel_lines(map_em, dirs)
     # the sun on the aircraft also through MSFS's cloud light volume (an overcast
@@ -3296,6 +3588,8 @@ def apply_cloud_shape(ir: Ir) -> str:
     ]))
     sample_em = Emitter("shs")
     shadow = shadow_sample_lines(sample_em, pix, ms["cos"], dirs, light, t, ms["s"], mp)
+    gate_em = Emitter("shg")  # (guard_cloud_shadow moves the shadow's lines behind it)
+    shadow_reach_sample_lines(gate_em, reach, mp, ms["cos"], t)
     # per sample: f = 1 - p v exp(-max(depth, 0) / k)
     i = ir.defs[depth]
     edits.append((i, [
@@ -3312,8 +3606,8 @@ def apply_cloud_shape(ir: Ir) -> str:
         j = ir.defs[a]
         edits.append((j, [
             # the shadow factor once per sample, before the first channel
-            *(sample_em.lines + [f"  %mod.sh.f = select i1 {mp['off']}, float 1.000000e+00, float {shadow}"]
-              if j == first else []),
+            *(gate_em.lines + sample_em.lines
+              + [f"  %mod.sh.f = select i1 {mp['off']}, float 1.000000e+00, float {shadow}"] if j == first else []),
             ir.lines[j].replace(f"{a} = ", f"%mod.pw.a{k} = ", 1),
             f"  %mod.pw.b{k} = fmul fast float %mod.pw.a{k}, %mod.pw.f",
             f"  %mod.pw.c{k} = select i1 %mod.cpwoff, float %mod.pw.a{k}, float %mod.pw.b{k}",
@@ -3330,13 +3624,14 @@ def apply_cloud_shape(ir: Ir) -> str:
             den, step = view_march_step(ir, x)
             slope = [f"  {p}q = fdiv fast float {den}, {step}",
                      f"  {p}kq = call float @dx.op.binary.f32(i32 36, float %mod.cek, float {p}q)"]
-        else:
-            slope = [f"  {p}kq = fadd fast float %mod.cek, 0.000000e+00"]
+        else:  # (the cloud constant itself: a copy here held a register through the march on AMD)
+            slope = []
+        kq = f"{p}kq" if k == 0 else "%mod.cek"
         edits.append((j, [
             ir.lines[j].replace(f"{ramp} = ", f"{p}r = ", 1),
             f"  {p}c = fsub fast float {p}r, 5.000000e-01",
             *slope,
-            f"  {p}k = call float @dx.op.tertiary.f32(i32 46, float {p}c, float {p}kq, float 5.000000e-01)",
+            f"  {p}k = call float @dx.op.tertiary.f32(i32 46, float {p}c, float {kq}, float 5.000000e-01)",
             f"  {p}s = call float @dx.op.unary.f32(i32 7, float {p}k)",
             f"  {ramp} = select i1 %mod.ceoff, float {p}r, float {p}s",
         ]))
@@ -3353,6 +3648,9 @@ def apply_cloud_shape(ir: Ir) -> str:
 # all of it is base, and 0.7 / 0.5 there left it nearly transparent (captures
 # 132, 134: optical depth 9.3 -> 1.9 and 1.9 -> 0.14; real decks 5-20).
 TYPES_BASE_MIX = (0.0, 0.0, 0.5, 1.0)
+# (the grid's weights as the view march reads them, per channel: bytes 0..3 of a word, the last one shifted
+# down; a weight's scale to 0..1)
+TYPES_SCALE = (1.0 / 255.0, 1.0 / (255.0 * 256.0), 1.0 / (255.0 * 65536.0), 1.0 / 255.0)
 TYPES_CU_EDGE_MIN = 1.0
 # ... and how much of MSFS's erosion puffs (its 8 km and 1 km noise octaves, in the view march)
 # each keeps: altostratus and stratus are featureless sheets, stratocumulus has rolls,
@@ -3471,7 +3769,7 @@ def apply_cloud_types(ir: Ir) -> str:
     at, u, v, w = find_volume_sample(ir, h, j)
     t = "%dx.types.Handle"
     rr = "%dx.types.ResRet.f32"
-    scale = [1.0 / 255.0, 1.0 / (255.0 * 256.0), 1.0 / (255.0 * 65536.0), 1.0 / 255.0]  # of each channel as read
+    scale = TYPES_SCALE
     # ---- once per thread, at the entry: the grid's header and the coefficients
     entry = [
         "  %mod.ty.r0 = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59, %dx.types.Handle %mod.ah, "
@@ -3492,28 +3790,13 @@ def apply_cloud_types(ir: Ir) -> str:
         "  %mod.ty.hm = bitcast float %mod.ty.h0 to i32",
         f"  %mod.ty.ok = icmp eq i32 %mod.ty.hm, {TYPES_MAGIC}",
         "  %mod.ty.nc = fsub fast float -0.000000e+00, %mod.ty.h3",
-        "  %mod.ty.s0 = call float @dx.op.unary.f32(i32 7, float %mod.C23)",
-        "  %mod.ty.S = fmul fast float %mod.cmix, %mod.ty.s0",
-        "  %mod.ty.son = fcmp fast ogt float %mod.ty.S, 0.000000e+00",
+        # (the types' constants from the settings, %mod.ty.S, ce0, ce1, gk, k{c}..., are cloud constants:
+        # cloud_constant_lines)
         "  %mod.ty.on0 = and i1 %mod.ty.fon, %mod.ty.ok",
         "  %mod.ty.on = and i1 %mod.ty.on0, %mod.ty.son",
-        "  %mod.ty.nS = fsub fast float 1.000000e+00, %mod.ty.S",
-        "  %mod.ty.ce0 = fmul fast float %mod.ce, %mod.ty.nS",
-        f"  %mod.ty.cm0 = fmul fast float %mod.cmix, {f32(TYPES_CU_EDGE_MIN)}",
-        "  %mod.ty.cm = call float @dx.op.binary.f32(i32 35, float %mod.ce, float %mod.ty.cm0)",
-        "  %mod.ty.ce1 = fmul fast float %mod.ty.S, %mod.ty.cm",
-        "  %mod.ty.gk = fsub fast float 1.000000e+00, %mod.cog",
     ]
-    for c in range(4):
-        p = f"%mod.ty.k{c}"
-        entry += [
-            f"  {p}t = call float @dx.op.unary.f32(i32 7, float %mod.C{24 + c})",
-            f"  {p}n = fsub fast float 1.000000e+00, {p}t",
-            f"  {p}a = fmul fast float %mod.ty.S, {p}n",
-            f"  {p}na = fmul fast float {p}a, {f32(-scale[c])}",  # thickness
-            f"  {p}b = fmul fast float %mod.ty.S, {f32(TYPES_BASE_MIX[c] * scale[c])}",  # base
-        ]
-    # ---- per view sample, after the volume lookup: the grid cell around it, bilinearly
+    # ---- per view sample, after the volume lookup: the grid cell around it, bilinearly (every step: the
+    # anvils' cirrus band below needs it)
     em = Emitter("tys")
     corner = []
     for coord in (u, v):
@@ -3521,52 +3804,10 @@ def apply_cloud_types(ir: Ir) -> str:
         f0 = em.min(em.unary(27, f), float(TYPES_N - 2))
         corner.append((em.new(f"fptosi float {f0} to i32"), em.sub(f, f0)))
     (xi, ax), (yi, ay) = corner
-    k = em.new(f"fptosi float {em.min(em.mul(w, float(TYPES_SLICES)), float(TYPES_SLICES - 1))} to i32")
-    row = em.new(f"add i32 {em.new(f'mul i32 {k}, {TYPES_N}')}, {yi}")
-    cell = em.new(f"add i32 {em.new(f'mul i32 {row}, {TYPES_N}')}, {xi}")
-    a0 = em.new(f"add i32 {em.new(f'shl i32 {cell}, 2')}, {TYPES_REGION + 16}")
-    words = []
-    for dy in (0, 4 * TYPES_N):
-        addr = em.new(f"select i1 %mod.ty.on, i32 {em.new(f'add i32 {a0}, {dy}')}, i32 0")
-        ld = em.new(f"call {rr} @dx.op.rawBufferLoad.f32(i32 139, {t} %mod.ty.u, i32 {addr}, i32 undef, i8 3, i32 4)")
-        words += [em.new(f"bitcast float {em.new(f'extractvalue {rr} {ld}, {q}')} to i32") for q in (0, 1)]
     bx, by = em.sub(1.0, ax), em.sub(1.0, ay)
     bil = [em.mul(bx, by), em.mul(ax, by), em.mul(bx, ay), em.mul(ax, ay)]
-    thick, base, total = 1.0, None, None
-    vals = []
-    for c in range(4):
-        raw = [em.new(f"uitofp i32 {em.new(f'and i32 {x}, {255 << 8 * c}') if c < 3 else em.new(f'lshr i32 {x}, 24')}"
-                      " to float") for x in words]
-        val = em.mul(bil[0], raw[0])
-        for q in (1, 2, 3):
-            val = em.mad(bil[q], raw[q], val)
-        vals.append(val)
-        thick = em.mad(f"%mod.ty.k{c}na", val, thick)
-        base = em.mul(f"%mod.ty.k{c}b", val) if base is None else em.mad(f"%mod.ty.k{c}b", val, base)
-        total = em.mad(val, -scale[c], 1.0 if total is None else total)
-    cu = em.max(total, 0.0)
-    # the 8 km octave's own noise by type (TYPES_NOISE): their weights S w_x
-    noise_w = {c: em.mul(em.mul(vals[c], scale[c]), "%mod.ty.S") for c, _, _ in TYPES_NOISE}
-    # the puffs (MSFS's 8 km and 1 km erosion octaves) by type: 1 - S + S (cu + sum w_x p_x)
-    for octave, (pf, factors) in enumerate((("%mod.ty.pf", TYPES_PUFF), ("%mod.ty.pf1", TYPES_PUFF_FINE))):
-        puff = cu
-        for c in range(4):
-            puff = em.mad(vals[c], scale[c] * factors[c], puff)
-        less = em.sub(puff, 1.0)
-        em.lines += [
-            f"  {pf}m = call float @dx.op.tertiary.f32(i32 46, float %mod.ty.S, float {less}, float 1.000000e+00)",
-            f"  {pf} = select i1 %mod.ty.on, float {pf}m, float 1.000000e+00",
-        ]
-    em.lines += [
-        f"  %mod.ty.T = fadd fast float {thick}, 0.000000e+00",
-        f"  %mod.ty.m = fadd fast float {base}, 0.000000e+00",
-        f"  %mod.ty.ct = call float @dx.op.tertiary.f32(i32 46, float {cu}, float %mod.ty.ce1, float %mod.ty.ce0)",
-        "  %mod.ty.ce = select i1 %mod.ty.on, float %mod.ty.ct, float %mod.ce",
-        "  %mod.ty.cek = fadd fast float %mod.ty.ce, 1.000000e+00",
-        "  %mod.ty.ceoff = fcmp fast ole float %mod.ty.ce, 0.000000e+00",
-    ]
-    # ---- the storm cells' anvils (ANVIL_REGION): cover bilinearly, level weighted by cover
     acell = em.new(f"add i32 {em.new(f'mul i32 {yi}, {TYPES_N}')}, {xi}")
+    # ---- the storm cells' anvils (ANVIL_REGION): cover bilinearly, level weighted by cover
     aaddr = em.new(f"add i32 {em.new(f'shl i32 {acell}, 3')}, {ANVIL_REGION}")
     corners = []
     for dy in (0, 8 * TYPES_N):
@@ -3585,32 +3826,86 @@ def apply_cloud_types(ir: Ir) -> str:
         f"  %mod.ci.alt = fdiv fast float {wsum}, {floor}",
         f"  %mod.ci.on = fcmp fast ogt float %mod.ci.cov, {f32(CI_MIN_COV)}",
     ]
-    # ---- the storm towers' marks (TOWER_REGION): the mark bilinearly, the base weighted by it; the
+    # ---- the types' weights and all they set (tyw), at the end of the lookup's block, where
+    # guard_cloud_types puts them behind cloud_types_gate: in empty air they're skipped
+    wt = Emitter("tyw")
+    k = wt.new(f"fptosi float {wt.min(wt.mul(w, float(TYPES_SLICES)), float(TYPES_SLICES - 1))} to i32")
+    row = wt.new(f"add i32 {wt.new(f'mul i32 {k}, {TYPES_N}')}, {yi}")
+    cell = wt.new(f"add i32 {wt.new(f'mul i32 {row}, {TYPES_N}')}, {xi}")
+    a0 = wt.new(f"add i32 {wt.new(f'shl i32 {cell}, 2')}, {TYPES_REGION + 16}")
+    words = []
+    for dy in (0, 4 * TYPES_N):
+        addr = wt.new(f"select i1 %mod.ty.on, i32 {wt.new(f'add i32 {a0}, {dy}')}, i32 0")
+        ld = wt.new(f"call {rr} @dx.op.rawBufferLoad.f32(i32 139, {t} %mod.ty.u, i32 {addr}, i32 undef, i8 3, i32 4)")
+        words += [wt.new(f"bitcast float {wt.new(f'extractvalue {rr} {ld}, {q}')} to i32") for q in (0, 1)]
+    thick, base, total = 1.0, None, None
+    vals = []
+    for c in range(4):
+        raw = [wt.new(f"uitofp i32 {wt.new(f'and i32 {x}, {255 << 8 * c}') if c < 3 else wt.new(f'lshr i32 {x}, 24')}"
+                      " to float") for x in words]
+        val = wt.mul(bil[0], raw[0])
+        for q in (1, 2, 3):
+            val = wt.mad(bil[q], raw[q], val)
+        vals.append(val)
+        thick = wt.mad(f"%mod.ty.k{c}na", val, thick)
+        base = wt.mul(f"%mod.ty.k{c}b", val) if base is None else wt.mad(f"%mod.ty.k{c}b", val, base)
+        total = wt.mad(val, -scale[c], 1.0 if total is None else total)
+    cu = wt.max(total, 0.0)
+    # the 8 km octave's own noise by type (TYPES_NOISE): their weights S w_x
+    noise_w = {c: wt.mul(wt.mul(vals[c], scale[c]), "%mod.ty.S") for c, _, _ in TYPES_NOISE}
+    # ... and how much of them there is, sum |S w_x| (%mod.ty.nw): 0 where the cell has none of those types (or
+    # off the gate), and guard_cloud_types_noise skips their lookups
+    nw = None
+    for c, _, _ in TYPES_NOISE:
+        a = wt.new(f"call float @dx.op.unary.f32(i32 6, float {noise_w[c]})")
+        nw = a if nw is None else wt.add(nw, a)
+    wt.lines.append(f"  %mod.ty.nw = fadd fast float {nw}, 0.000000e+00")
+    # the puffs (MSFS's 8 km and 1 km erosion octaves) by type: 1 - S + S (cu + sum w_x p_x)
+    for octave, (pf, factors) in enumerate((("%mod.ty.pf", TYPES_PUFF), ("%mod.ty.pf1", TYPES_PUFF_FINE))):
+        puff = cu
+        for c in range(4):
+            puff = wt.mad(vals[c], scale[c] * factors[c], puff)
+        less = wt.sub(puff, 1.0)
+        wt.lines += [
+            f"  {pf}m = call float @dx.op.tertiary.f32(i32 46, float %mod.ty.S, float {less}, float 1.000000e+00)",
+            f"  {pf} = select i1 %mod.ty.on, float {pf}m, float 1.000000e+00",
+        ]
+    wt.lines += [
+        f"  %mod.ty.T = fadd fast float {thick}, 0.000000e+00",
+        f"  %mod.ty.m = fadd fast float {base}, 0.000000e+00",
+        f"  %mod.ty.ct = call float @dx.op.tertiary.f32(i32 46, float {cu}, float %mod.ty.ce1, float %mod.ty.ce0)",
+        "  %mod.ty.ce = select i1 %mod.ty.on, float %mod.ty.ct, float %mod.ce",
+    ]
+    after = ["  %mod.ty.cek = fadd fast float %mod.ty.ce, 1.000000e+00",
+             "  %mod.ty.ceoff = fcmp fast ole float %mod.ty.ce, 0.000000e+00"]
+    # ---- the storm towers' marks (TOWER_REGION; tyt): the mark bilinearly, the base weighted by it; the
     # floor of the light volume's above and below visibilities (sums of its n taps):
-    # n CB_SIDE_AMBIENT mark sat((h - base) / CB_SIDE_RAMP_M)
+    # n CB_SIDE_AMBIENT mark sat((h - base) / CB_SIDE_RAMP_M). Only in cloud: next to the light volume's sums
     sums = find_light_volume_sums(ir)
+    tower = Emitter("tyt")
     if sums:
-        taddr = em.new(f"add i32 {em.new(f'shl i32 {acell}, 3')}, {TOWER_REGION}")
+        taddr = tower.new(f"add i32 {tower.new(f'shl i32 {acell}, 3')}, {TOWER_REGION}")
         corners = []
         for dy in (0, 8 * TYPES_N):
-            addr = em.new(f"select i1 %mod.ty.on, i32 {em.new(f'add i32 {taddr}, {dy}')}, i32 0")
-            ld = em.new(f"call {rr} @dx.op.rawBufferLoad.f32(i32 139, {t} %mod.ty.u, i32 {addr}, i32 undef, i8 15, "
-                        "i32 4)")
-            q = [em.new(f"extractvalue {rr} {ld}, {c}") for c in range(4)]
+            addr = tower.new(f"select i1 %mod.ty.on, i32 {tower.new(f'add i32 {taddr}, {dy}')}, i32 0")
+            ld = tower.new(f"call {rr} @dx.op.rawBufferLoad.f32(i32 139, {t} %mod.ty.u, i32 {addr}, i32 undef, "
+                           "i8 15, i32 4)")
+            q = [tower.new(f"extractvalue {rr} {ld}, {c}") for c in range(4)]
             corners += [(q[0], q[1]), (q[2], q[3])]
         mark, bsum = None, None
         for b, (mk, mb) in zip(bil, corners):
-            wm = em.mul(b, mk)
-            mark = wm if mark is None else em.add(mark, wm)
-            bsum = em.mul(wm, mb) if bsum is None else em.mad(wm, mb, bsum)
-        ramp = em.sat(em.mul(em.sub(h, em.div(bsum, em.max(mark, 1e-6))), 1.0 / CB_SIDE_RAMP_M))
-        em.lines += [f"  %mod.sa.lf = select i1 %mod.ty.on, float {em.mul(em.mul(mark, ramp), sums[2] * CB_SIDE_AMBIENT)}, "
-                     "float 0.000000e+00"]
+            wm = tower.mul(b, mk)
+            mark = wm if mark is None else tower.add(mark, wm)
+            bsum = tower.mul(wm, mb) if bsum is None else tower.mad(wm, mb, bsum)
+        ramp = tower.sat(tower.mul(tower.sub(h, tower.div(bsum, tower.max(mark, 1e-6))), 1.0 / CB_SIDE_RAMP_M))
+        tower.lines += [f"  %mod.sa.lf = select i1 %mod.ty.on, float "
+                        f"{tower.mul(tower.mul(mark, ramp), sums[2] * CB_SIDE_AMBIENT)}, float 0.000000e+00"]
     edits = [(at, [ir.lines[at], *em.lines])]
+    first = min(ir.defs[top] for top in sums[:2]) if sums else None
     for c, top in enumerate(sums[:2] if sums else ()):
         n = ir.defs[top]
-        edits.append((n, [ir.lines[n], f"  %mod.sa.v{c} = call float @dx.op.binary.f32(i32 35, float {top}, "
-                                       "float %mod.sa.lf)"]))
+        edits.append((n, [ir.lines[n], *(tower.lines if n == first else []),
+                          f"  %mod.sa.v{c} = call float @dx.op.binary.f32(i32 35, float {top}, float %mod.sa.lf)"]))
         for i in ir.users(top):
             edits.append((i, [re.sub(rf"{re.escape(top)}\b", f"%mod.sa.v{c}", ir.lines[i])]))
     # ---- the optical thickness: thinner and with a softer base by type
@@ -3693,6 +3988,14 @@ def apply_cloud_types(ir: Ir) -> str:
                                                          "float %mod.ci.cov)")):
             n = ir.defs[name]
             edits.append((n, [ir.lines[n].replace(f"{name} = ", f"{old} = ", 1), f"  {name} = {new}"]))
+    # ---- the weights and what they set, before the branch to the erosion octaves (the lookup's block's, or
+    # after the thin 2D layer's block, its own), with the test for where they can matter (guard_cloud_types
+    # moves them behind it once the other patches are done)
+    yes = block_of(ir, eight[0])
+    terms = [n for n in range(at, eight[0]) if re.match(rf"\s+br i1 \S+, label {re.escape(yes)}, label ", ir.lines[n])]
+    need(len(terms) == 1, f"{len(terms)} branches to the 8 km erosion octave's block {yes}")
+    term = terms[0]
+    edits.append((term, [*cloud_types_gate(ir, term, eight[0], cirrus), *wt.lines, *after, ir.lines[term]]))
     need(all(n > at for n, _ in edits[1:]), "the view-march lines come before the volume lookup")
     need(len({n for n, _ in edits}) == len(edits), "two edits of one line")
     for n, new_lines in sorted(edits, key=lambda e: -e[0]):
@@ -3702,6 +4005,181 @@ def apply_cloud_types(ir: Ir) -> str:
     return (f"cloud types: grid at {TYPES_REGION:#x}, read at the volume lookup ({u}, {v}, {w}); "
             + (f"anvils' cirrus at {cirrus[0]}, {cirrus[1]}" if cirrus else "no cirrus band")
             + (f"; towers' sky light on {sums[0]}, {sums[1]}" if sums else "; no light volume"))
+
+
+def block_of(ir: Ir, line: int) -> str:
+    """The label of the block holding line (%0: the entry block)."""
+    for j in range(line, -1, -1):
+        if m := re.match(r"; <label>:(\d+)|([\w.]+):\s*$", ir.lines[j]):
+            return "%" + (m[1] or m[2])
+        if ir.lines[j].startswith("define "):
+            return "%0"
+    raise PatchError(f"line {line}: no block")
+
+
+def cloud_types_gate(ir: Ir, term: int, octave: int, cirrus: tuple | None) -> list[str]:
+    """Where a view-march step can feel the cloud types (%mod.tyg.on), for the end of the block that branches at
+    line term to the erosion octaves (MSFS's test; their block holds line octave). The types act
+    on those octaves, which run only where the coarse value S is above the test's lower bound lo, and on the edge
+    ramp and the optical thickness, which reach the density only through the ramp's product (the test of
+    apply_cloud_types checks this): the ramp sat(1.5 - 2^(EDGE_SLOPE x)) is 0 where its input
+    x = 8000 D / max(floor, step) is at most log2(1.5) / EDGE_SLOPE, with D = S where the octaves don't run and
+    the step is outside the cirrus band (in it max(S, the cirrus's)). So the gate:
+    S > -max(-lo, c step), c that bound per metre of step with a quarter more, or the step within 100 m of the
+    cirrus band, and the types on. Off it, D <= -c max(floor, step) (c floor <= -lo: checked), the ramp is 0."""
+    m = re.match(r"\s+br i1 (%[\w.]+), label (%[\w.]+), label (%[\w.]+)$", ir.lines[term])
+    need(m, f"line {term}: not a two-way branch")
+    cond, yes, no = m[1], m[2], m[3]
+    need(block_of(ir, octave) == yes, f"line {term}: not the branch to the 8 km erosion octave")
+    a = re.match(rf"\s+{re.escape(cond)} = and i1 (\S+), (\S+)$", ir.lines[ir.defs[cond]])
+    parts = [a[1], a[2]] if a else [cond]
+    lows = [r for r in (re.match(rf"\s+{re.escape(q)} = fcmp fast ogt float (%[\w.]+), ([^%\s]+)$",
+                                 ir.lines[ir.defs[q]]) for q in parts if q in ir.defs) if r]
+    need(len(lows) == 1, f"{cond}: not (S > lo) and ...")
+    s, lo = lows[0][1], literal_value(lows[0][2])
+    need(lo < 0, f"{cond}: the erosion octaves' lower bound {lo} isn't below 0")
+    head = block_of(ir, term)
+    top = [i for i, l in enumerate(ir.lines) if re.match(rf"; <label>:{re.escape(no[1:])}\b", l)
+           or l.rstrip() == f"{no[1:]}:"]
+    need(len(top) == 1, f"no block {no}")
+    passed, i = [], top[0] + 1
+    while re.match(rf"\s+{V} = phi ", ir.lines[i]):
+        if f"[ {s}, {head} ]" in ir.lines[i]:
+            passed.append(ir.def_name(i))
+        i += 1
+    need(len(passed) == 1, f"{no}: {len(passed)} phis pass {s} on from {head}")
+    edges = find_cloud_edges(ir)
+    x, depth = edges["ramps"][0][0], edges["depth"]
+    dist = [o for o in ir.binops[depth][1:] if o != "8.000000e+03"][0]
+    den, step = view_march_step(ir, x)
+    floor = max(literal_value(o) for o in re.findall(r"float ([-\d][^\s,)]*)", ir.lines[ir.defs[den]]))
+    if dist != passed[0]:  # (the cirrus band's max with the octaves' result, or that result)
+        ph = re.match(rf"\s+{re.escape(dist)} = phi float \[ (\S+), %[\w.]+ \], \[ (\S+), %[\w.]+ \]$",
+                      ir.lines[ir.defs[dist]])
+        need(ph and passed[0] in (ph[1], ph[2]), f"{dist}: the ramp's depth isn't {passed[0]} or a phi with it")
+        other = ph[1] if ph[2] == passed[0] else ph[2]
+        mx = re.match(rf"\s+{re.escape(other)} = call float @dx\.op\.binary\.f32\(i32 35, float (\S+), "
+                      r"float (\S+)\)", ir.lines[ir.defs[other]])
+        need(mx and passed[0] in (mx[1], mx[2]) and cirrus, f"{other}: not the cirrus band's max with {passed[0]}")
+    c = 1.25 * math.log2(1.5) / -literal_value(EDGE_SLOPE) / 8000.0
+    need(c * floor <= -lo, f"the ramp's floor {floor:g} m reaches below the erosion octaves' bound {lo:g}")
+    need(ir.defs[s] < term and ir.defs[step] < term, f"{s} or {step} is defined after the lookup's block")
+    lines = [
+        f"  %mod.tyg.s = fmul fast float {step}, {f32(c)}",
+        f"  %mod.tyg.t = call float @dx.op.binary.f32(i32 35, float %mod.tyg.s, float {f32(-lo)})",
+        "  %mod.tyg.nt = fsub fast float -0.000000e+00, %mod.tyg.t",
+        f"  %mod.tyg.near = fcmp fast ogt float {s}, %mod.tyg.nt",
+    ]
+    near = "%mod.tyg.near"
+    if cirrus:
+        alt0 = cirrus[0]
+        r9 = ir.extracts[alt0][0]
+        band = {b: n for n, (kind, a1, b1) in ir.binops.items() if kind == "fadd" and alt0 in (a1, b1)
+                for b in (a1, b1) if b in ("-5.000000e+02", "3.500000e+02")}
+        need(len(band) == 2, f"{alt0}: the cirrus band's bounds")
+        hs = {re.match(rf"\s+{V} = fcmp fast \w+ float ({V}), {re.escape(band[k])}$", ir.lines[i])[1]
+              for k in band for i in ir.users(band[k])
+              if re.match(rf"\s+{V} = fcmp fast \w+ float ({V}), {re.escape(band[k])}$", ir.lines[i])}
+        need(len(hs) == 1, f"the cirrus band's tests: heights {sorted(hs)}")
+        hb = hs.pop()
+        need(ir.defs[hb] < term, f"{hb}: the cirrus band's height is defined after the lookup's block")
+        if ir.defs[r9] > term:  # (User[9] read after the block: read it here too)
+            lines.append(re.sub(rf"^\s+{re.escape(r9)} = ", "  %mod.tyg.r9 = ", ir.lines[ir.defs[r9]]).split(";")[0]
+                         .rstrip())
+            r9 = "%mod.tyg.r9"
+        lines += [
+            f"  %mod.tyg.a0 = extractvalue %dx.types.CBufRet.f32 {r9}, 0",
+            "  %mod.tyg.al = select i1 %mod.ci.on, float %mod.ci.alt, float %mod.tyg.a0",
+            "  %mod.tyg.lo = fadd fast float %mod.tyg.al, -6.000000e+02",
+            "  %mod.tyg.hi = fadd fast float %mod.tyg.al, 4.500000e+02",
+            f"  %mod.tyg.ab = fcmp fast ogt float {hb}, %mod.tyg.lo",
+            f"  %mod.tyg.be = fcmp fast olt float {hb}, %mod.tyg.hi",
+            "  %mod.tyg.band = and i1 %mod.tyg.ab, %mod.tyg.be",
+            "  %mod.tyg.any = or i1 %mod.tyg.near, %mod.tyg.band",
+        ]
+        near = "%mod.tyg.any"
+    return lines + [f"  %mod.tyg.on = and i1 %mod.ty.on, {near}"]
+
+
+def guard_cloud_types(ir: Ir) -> str:
+    """The cloud types' weights (apply_cloud_types' run before the view march's branch to the erosion octaves)
+    behind their gate %mod.tyg.on (cloud_types_gate): skipped in empty air, where the march takes most of its
+    steps, the values as without types there (2026-11-13). Last of the cloud patches: it splits the block, which
+    the others' finders don't expect."""
+    ir.reindex()
+    run = [i for i, l in enumerate(ir.lines)
+           if re.match(r"\s+%mod\.(?:tyw\d+|ty\.(?:pfm|pf|pf1m|pf1|T|m|ct|ce|nw)) = ", l)]
+    need(run and run[-1] - run[0] + 1 == len(run), "the cloud types' weights aren't one run")
+    rest = "\n".join(ir.lines[:run[0]] + ir.lines[run[-1] + 1:])
+    plain = {"%mod.ty.T": "1.000000e+00", "%mod.ty.m": "0.000000e+00", "%mod.ty.ce": "%mod.ce",
+             "%mod.ty.pf": "1.000000e+00", "%mod.ty.pf1": "1.000000e+00"}
+    plain = {n: x for n, x in plain.items() if re.search(rf"{re.escape(n)}(?![\w.])", rest)}
+    guard_run(ir, run[0], run[-1] + 1, "%mod.tyg.on", "tyw", plain, keep=True)
+    return "cloud types skipped in empty air"
+
+
+def guard_cloud_storms(ir: Ir) -> str:
+    """The storm cells' data in the view march behind the thunderstorms on (DebugCapture bit 8 clear, C32 > 0;
+    off in the shipped defaults) and the types on (%mod.st.on), as the generator writes their anvils' cover and
+    towers' marks as 0 without storms (apply_cb_towers: %mod.cb.ccov, %mod.cb.mark) (2026-11-19):
+      - the anvils (apply_cloud_types: two buffer reads at every step, in empty air too): %mod.ci.cov and
+        %mod.ci.alt come out 0 (%mod.ci.on, outside, is then false);
+      - the towers' marks (tyt: two buffer reads per step in cloud): %mod.sa.lf comes out 0.
+    Before guard_cloud_types; the anvils' run ends before %mod.ci.on (an i1, which the join can't give)."""
+    ir.reindex()
+    adds = [i for i, l in enumerate(ir.lines) if re.match(rf"\s+%mod\.tys\d+ = add i32 %mod\.tys\d+, {ANVIL_REGION}$", l)]
+    need(len(adds) == 1, f"{len(adds)} anvil addresses in the view march")
+    start = adds[0] - 1
+    need(re.match(r"\s+%mod\.tys\d+ = shl i32 \S+, 3$", ir.lines[start]), "the anvils' address doesn't start the run")
+    alt = [i for i, l in enumerate(ir.lines) if l.startswith("  %mod.ci.alt = ")]
+    need(len(alt) == 1 and alt[0] > start and ir.lines[alt[0] + 1].startswith("  %mod.ci.on = "),
+         "the anvils' run doesn't end in %mod.ci.alt, %mod.ci.on")
+    cond = [f"  %mod.st.b = and i32 %mod.ty.flags, {DEBUG_STORMS_OFF}",
+            "  %mod.st.off = icmp ne i32 %mod.st.b, 0",
+            "  %mod.st.on0 = xor i1 %mod.st.off, true",
+            "  %mod.st.on = and i1 %mod.ty.on, %mod.st.on0"]
+    ir.lines[start:start] = cond
+    guard_run(ir, start + len(cond), alt[0] + len(cond) + 1, "%mod.st.on", "an", keep=True)
+    ir.reindex()
+    run = [i for i, l in enumerate(ir.lines) if re.match(r"\s+%mod\.(?:tyt\d+|sa\.lf) = ", l)]
+    if not run:  # (variants without the light volume's sums: no towers' sky light)
+        return "the storm cells' anvils read only with thunderstorms on"
+    need(run[-1] - run[0] + 1 == len(run) and ir.lines[run[-1]].startswith("  %mod.sa.lf = "),
+         "the towers' marks aren't one run ending in %mod.sa.lf")
+    guard_run(ir, run[0], run[-1] + 1, "%mod.st.on", "tyt", keep=True)
+    return "the storm cells' anvils and towers read only with thunderstorms on"
+
+
+def guard_cloud_types_noise(ir: Ir) -> str:
+    """The 8 km octave's lookups by type (apply_cloud_types' %mod.tn. run: TYPES_NOISE, two texture reads per step
+    of the view march's erosion octaves) behind the types on and some of those types in the cell (%mod.ty.nw > 0):
+    elsewhere their weights are 0 and %mod.tn.n is the octave's own noise, as it was there anyway (2026-11-17).
+    Before guard_cloud_types: using %mod.ty.nw here has its join give it (0 off its gate)."""
+    ir.reindex()
+    sel = [i for i, l in enumerate(ir.lines) if l.startswith("  %mod.tn.n = select i1 %mod.ty.on, float ")]
+    need(len(sel) == 1, f"{len(sel)} lines give %mod.tn.n")
+    m = re.match(r"  %mod\.tn\.n = select i1 %mod\.ty\.on, float (\S+), float (\S+)$", ir.lines[sel[0]])
+    typed, n1 = m[1], m[2]
+    run = [i for i, l in enumerate(ir.lines) if re.match(r"\s+%mod\.tn\.\d+ = ", l)]
+    need(run and run[-1] - run[0] + 1 == len(run) and run[-1] + 1 == sel[0],
+         "the lookups by type aren't one run before %mod.tn.n")
+    ir.lines[run[0]:run[0]] = ["  %mod.tng.any = fcmp fast ogt float %mod.ty.nw, 0.000000e+00",
+                               "  %mod.tng.on = and i1 %mod.ty.on, %mod.tng.any"]
+    guard_run(ir, run[0] + 2, run[-1] + 3, "%mod.tng.on", "tn", {typed: n1}, keep=True)
+    return "the 8 km octave's lookups by type only where those types are"
+
+
+def guard_cloud_detail(ir: Ir) -> str:
+    """The finer octave (apply_cloud_detail's %mod.fo. lookup and blend: one texture read per view-march step of
+    the erosion octaves) behind C30 on: off, the default, it's skipped instead of blended away (2026-11-17)."""
+    ir.reindex()
+    run = [i for i, l in enumerate(ir.lines) if re.match(r"\s+%mod\.fo\.(?:u|v|w|lod|n|nx|d|k|s3) = ", l)]
+    if not run:  # (variants without the 1 km octave)
+        return "no finer octave"
+    need(run[-1] - run[0] + 1 == len(run), "the finer octave isn't one run")
+    ir.lines[run[0]:run[0]] = ["  %mod.fo.on = xor i1 %mod.cfooff, true"]
+    guard_run(ir, run[0] + 1, run[-1] + 2, "%mod.fo.on", "fo", {"%mod.fo.s3": "%mod.fo.s2"}, keep=True)
+    return "the finer octave skipped while off"
 
 
 def find_light_volume_sums(ir: Ir) -> tuple[str, str, int] | None:
@@ -3865,7 +4343,7 @@ def shadow_pixel_lines(em: Emitter, dirs, light) -> dict:
     F2 = (em.mad(f2, e1[2], em.mul(f0, e1[0])), em.mad(f2, e2[2], em.mul(f0, e2[0])))
     R2 = (dot(right, e1), dot(right, e2))
     caps = []
-    for (a0, b0), (a1, b1), r, unit, *sweep in SHADOW_CAPSULES:
+    for i, ((a0, b0), (a1, b1), r, unit, *sweep) in enumerate(SHADOW_CAPSULES):
         def point(a, b, sw=0.0):
             # (a - eye) Lf + sw span along, b span across, in body axes -> plane
             along = em.mul("%mod.cshlf", a - SHADOW_EYE_AHEAD)
@@ -3877,8 +4355,10 @@ def shadow_pixel_lines(em: Emitter, dirs, light) -> dict:
         B = point(a1, b1, sweep[0] if sweep else 0.0)
         D = (em.sub(B[0], A[0]), em.sub(B[1], A[1]))
         inv = em.div(1.0, em.max(em.mad(D[1], D[1], em.mul(D[0], D[0])), 1e-6))
-        radius = em.mul("%mod.cshlf" if unit == "L" else "%mod.cshspan", r)
-        caps.append((A, D, inv, radius))
+        # (from the sun's direction and the cloud constants only: the same in every thread. The march uses them at
+        # every step, so as scalars on AMD; 2026-11-19 RGA, RDNA 3: 6-17 vector registers fewer)
+        A, D, inv = tuple(map(em.uniform, A)), tuple(map(em.uniform, D)), em.uniform(inv)
+        caps.append((A, D, inv, f"%mod.cshr{i}"))  # (r in lengths or spans: a cloud constant)
     return {"e1": e1, "e2": e2, "caps": caps}
 
 
@@ -4095,34 +4575,448 @@ def shadow_sample_lines(em: Emitter, pix: dict, cos: str, dirs, light, t: str, s
                   f"float 1.000000e+00)")
 
 
-def patch_clouds(text: str) -> tuple[str, str]:
+SHADOW_REACH_PAD = (1.01, 0.1)  # the capsules' reach R, padded: R * 1.01 + 0.1 m (rounding in d, far away)
+
+
+def shadow_reach_pixel_lines(em: Emitter, pix: dict, cos: str, dirs, light) -> dict:
+    """Per pixel, for the shadow's gate (shadow_reach_sample_lines): the view ray's offset from the
+    shadow axis per metre, |w| in the shadow plane (w = dir - cos L, as shadow_sample_lines' q = t w);
+    the capsules' reach R, the farthest end of any capsule from the axis plus its radius (padded,
+    SHADOW_REACH_PAD); and half the penumbra width per metre, sun (behind) and smear (as ipw's)."""
+    w = [em.sub(dirs[k], em.mul(cos, light[k])) for k in range(3)]
+    e1, e2 = pix["e1"], pix["e2"]
+    w1 = em.mad(w[2], e1[2], em.mad(w[1], e1[1], em.mul(w[0], e1[0])))
+    w2 = em.mad(w[2], e2[2], em.mad(w[1], e2[1], em.mul(w[0], e2[0])))
+    wn = em.sqrt(em.mad(w2, w2, em.mul(w1, w1)))
+    sin_off = em.sqrt(em.max(em.sub(1.0, em.mul(cos, cos)), 0.0))
+    reach = None
+    for A, D, _, radius in pix["caps"]:
+        B = (em.add(A[0], D[0]), em.add(A[1], D[1]))
+        far = em.sqrt(em.max(em.mad(A[1], A[1], em.mul(A[0], A[0])), em.mad(B[1], B[1], em.mul(B[0], B[0]))))
+        r = em.add(far, radius)
+        reach = r if reach is None else em.max(reach, r)
+    return {"wn": wn, "R": em.uniform(em.mad(reach, SHADOW_REACH_PAD[0], SHADOW_REACH_PAD[1])),  # (as the capsules')
+            "pen": em.mul(cos, -0.5 * SUN_DIAMETER_TAN),
+            "sa": em.mul(sin_off, 0.5 * CLOUD_STEP_PER_M), "sb": em.mul(sin_off, 0.5 * CLOUD_STEP_MIN_M)}
+
+
+def shadow_reach_sample_lines(em: Emitter, rc: dict, mp: dict, cos: str, t: str) -> str:
+    """Per sample at distance t: %mod.shg.on, whether the aircraft's shadow can fall on it (the
+    shadow on, the sample behind the aircraft, down-sun, and near its shadow); guard_cloud_shadow
+    skips the shadow's lines elsewhere, where %mod.sh.f is 1 anyway. Near:
+    - the live window: the spot (x, y) in level-0 cells inside it, 0 < x, y < SIL_N0: every
+      level's outer ring is 0, and its bilinear taps reach in from x >= 2^(L-1) only;
+    - the capsules: t |w| - pw / 2 < R. Each capsule's d >= t |w| - (its farther end), so beyond
+      that sat((r - d) / pw + 0.5) is 0 for all of them."""
+    qn = em.mul(t, rc["wn"])
+    half_pw = em.max(em.max(em.mul(t, rc["pen"]), em.mad(t, rc["sa"], rc["sb"])), 0.025)
+    caps = em.cmp("olt", em.sub(qn, half_pw), rc["R"])
+    x = em.mad(t, mp["du"], mp["x0"])
+    y = em.mad(t, mp["dv"], mp["y0"])
+    n0 = float(SIL_N0)
+
+    def both(a, b):
+        return em.new(f"and i1 {a}, {b}")
+    inside = both(both(em.cmp("ogt", x, 0.0), em.cmp("olt", x, n0)), both(em.cmp("ogt", y, 0.0), em.cmp("olt", y, n0)))
+    ok, off = mp["ok"], mp["off"]
+    near = em.new(f"or i1 {both(ok, inside)}, {both(em.new(f'xor i1 {ok}, true'), caps)}")
+    behind = em.cmp("olt", em.mul(t, cos), 0.0)
+    em.lines.append(f"  %mod.shg.on = and i1 {both(near, behind)}, {em.new(f'xor i1 {off}, true')}")
+    return "%mod.shg.on"
+
+
+def guard_cloud_shadow(ir: Ir) -> str:
+    """The aircraft's shadow on the clouds (shadow_sample_lines' run and %mod.sh.f) behind
+    %mod.shg.on (shadow_reach_sample_lines): computed only where the shadow can fall, 1 elsewhere
+    (2026-11-16). After apply_cloud_shape's finders, as guard_cloud_types: it splits the block."""
+    ir.reindex()
+    run = [i for i, l in enumerate(ir.lines) if re.match(r"\s+%mod\.(?:shs\d+|sh\.f) = ", l)]
+    need(run and run[-1] - run[0] + 1 == len(run), "the aircraft shadow's lines aren't one run")
+    need(ir.defs["%mod.shg.on"] < run[0], "%mod.shg.on: not before the shadow's lines")
+    out = guard_run(ir, run[0], run[-1] + 1, "%mod.shg.on", "shgd", {"%mod.sh.f": "1.000000e+00"}, keep=True)
+    need(list(out) == ["%mod.sh.f"], f"the shadow's lines are used outside: {sorted(out)}")
+    return "aircraft shadow skipped where it can't fall"
+
+
+# Developers, experiment/cloud-detail (tunables.ini T17 > 0, the add-on sets this bit): each view sample
+# shows the slope of the clouds' depth field toward the sun, mu0 = (depth here - depth toward the sun) /
+# distance, from the short march's own samples. If field * 8000 is a true distance in metres, mu0 is the cosine
+# of the surface's tilt to the sun: half-Lambert grey, 0.5 + 0.5 mu0. Steeper than a distance can be, in bands:
+# over +1 yellow, +2 red, +4 magenta; under -1 cyan, -2 blue. Green: the march didn't run there.
+DEBUG_CLOUD_TILT = 1 << 14
+TILT_RANGE_M = (100.0, 400.0)  # the short march's samples averaged (notes/xplane/phys: "avg", so that one lump doesn't decide)
+TILT_BRIGHTNESS = 0.05         # of the sun's irradiance. (At 0.16 the tone curve clipped: the grey was the same whatever the sun.)
+TILT_BANDS = ((1.0, (1.0, 1.0, 0.0)), (2.0, (1.0, 0.0, 0.0)), (4.0, (1.0, 0.0, 1.0)),  # (in order: a later band wins)
+              (-1.0, (0.0, 1.0, 1.0)), (-2.0, (0.0, 0.0, 1.0)))
+TILT_NO_MARCH = (0.0, 0.5, 0.0)
+
+# Experiment: front-lit cloud as plane-cloud theory has it (tunables.ini C36, 0 = off, the add-on pushes it as the
+# slot of C35, which no cloud shader reads). A sunlit surface of thick cloud reflects, per unit of sun irradiance,
+#   R / pi, R = f (A + B (mu + f) + C mu f + P) / (4 (mu + f))
+# (van de Hulst, King, Kokhanovsky; notes/xplane/phys/cheap.py, checked against Monte Carlo), f the cosine of the
+# sun on the surface, mu of the view. It takes the place of the sim's sun term by
+#   lit = C36 * sat(f / 0.1) * exp(-kappa 0.136 d) * layer visibility * the short march's weight,
+# d the march's optical depth toward the sun, kappa how much thicker real cloud is than the sim's. Nothing was
+# fitted to brightness. f comes from the depth field's slope toward the sun, which the sim made steeper than a
+# distance: 98 % of its cloud area within 2 (measured in flight, 5 Nov 2026), hence PLANE_SLOPE_DIV.
+# mu is fixed: in the model any way of getting it gives the same match to physics (renders/mu_test.txt).
+PLANE_A, PLANE_B, PLANE_C = 1.247, 1.186, 5.157
+PLANE_P = 0.5           # the droplets' backscatter, 4 pi p(180 - ish), as the model's "avg" set
+PLANE_MU = 0.7
+PLANE_KAPPA = 8.0
+PLANE_SLOPE_DIV = 2.0
+# Another cloud's shadow: the march's optical depth counted from where it has left the sample's own cloud (the depth
+# at a lookup below 0, fully PLANE_LEFT_M below) blocks the formula by exp(-kappa * that), the direct beam at the
+# formula's own density. Without it shaded cloud lit up: `blocked` is weak on purpose, so that a cloud's own depth doesn't
+# dim it, and can't tell its own cloud from another (user, 6 Nov; deep shade x1.27 in the median, x4.6 at p90).
+# ... and where MSFS's own shadow term S' already dims the spot the formula fades out, from nothing at PLANE_FADE[1] to
+# full at PLANE_FADE[0]: it blends away from the sim's shaded term and would otherwise override that shade (user, 6 Nov:
+# warm patches, half lit and bluish without the formula, in almost full sun with it). S' is 1 up to an optical depth of
+# about .7, .82 at 1, .48 at 2, .25 at 4, so open sun-facing sides keep the formula.
+PLANE_FADE = (0.4, 0.9)
+PLANE_LEFT_M = 100.0
+# ... and from this far along the march whether it has left or not (from the first value, fully at the second): a
+# flank under an overhang of its own cloud has no gap on the way to the sun, and still lit up (user, 6 Nov). A surface
+# really facing the sun has nothing that far along it, and the view doesn't see deeper than this into a cloud.
+PLANE_OWN_M = (300.0, 500.0)
+PLANE_F_MIN = 0.05      # (the surface barely lit: the formula's limit)
+
+
+def find_sun_march(ir: Ir, ms: dict) -> dict | None:
+    """The short march toward the sun, from the stock IR. Variants differ (8 steps of 37.5 i m, 12 of
+    25 i m, the sum reaching 1350 or 1950 m). Each lookup is at the sum of the earlier steps plus this step times f,
+    f = |1 - exp(-0.81 x)| from the view sample's own depth. None without a march."""
+    edges = find_cloud_edges(ir)
+    if len(edges["ramps"]) < 2:
+        return None
+    x = edges["ramps"][1][0]
+    depth_q = ir.binops[x][1] if ir.binops.get(x, ("",))[0] == "fdiv" else None
+    if depth_q not in ir.binops or "8.000000e+03" not in ir.binops[depth_q][1:]:
+        return None
+    at = ir.defs[x]
+    found = next((m for i in range(at, max(at - 200, 0), -1)
+                  if (m := re.match(rf"\s+({V}) = uitofp i32 ({V}) to float", ir.lines[i]))), None)
+    if not found:
+        return None
+    index_f, index = found[1], found[2]
+    if not re.match(rf"\s+{re.escape(index)} = phi i32 \[ 1, ", ir.lines[ir.defs[index]]):
+        return None
+    steps = [float(literal_value(b if a == index_f else a)) for k, a, b in ir.binops.values()
+             if k == "fmul" and index_f in (a, b) and not (b if a == index_f else a).startswith("%")]
+    need(steps, f"{index_f}: no step length")
+    step = max(steps)
+    # (light * step) * index, then that times f for the lookup
+    scales = set()
+    for name, (k, a, b) in ir.binops.items():
+        if k == "fmul" and index_f in (a, b) and (b if a == index_f else a).startswith("%"):
+            scales |= {(q if p == name else p) for k2, p, q in ir.binops.values() if k2 == "fmul" and name in (p, q)}
+    need(len(scales) == 1, f"{index_f}: {len(scales)} scales of the march's step")
+    along = [step * i * (i + 1) / 2 for i in range(1, 33)]
+    picked = [i + 1 for i, a in enumerate(along) if TILT_RANGE_M[0] <= a <= TILT_RANGE_M[1]]
+    need(picked, f"none of the march's samples in {TILT_RANGE_M}")
+    # the sun's irradiance (Light c1) per channel, where it scales the sun phase
+    sun = {}
+    for name, (load, comp) in ir.extracts.items():
+        if load not in ir.loads or comp > 2 or comp in sun:
+            continue
+        handle, reg = ir.loads[load]
+        if ir.cbs.get(handle, ("", 0))[1] != 176 or reg != 1:
+            continue
+        others = [(b if a == name else a) for k, a, b in ir.binops.values() if k == "fmul" and name in (a, b)]
+        if any(o.startswith("%") and any(reaches(ir, o, add) for add in ms["adds"]) for o in others):
+            sun[comp] = name
+    need(len(sun) == 3, f"{len(sun)} channels of the sun's irradiance")
+    # the march's optical depth, once summed (soft transmittance's input)
+    end = next(i for i, l in enumerate(ir.lines) if re.match(rf"\s+{V} = add nuw nsw i32 {re.escape(index)}, 1$", l))
+    sums = [x for x, _ in ms["softs"] if ir.defs[index] < ir.defs.get(x, -1) < end]
+    need(len(sums) == 1, f"{len(sums)} optical depths in the march")
+    # S = layer visibility * the soft transmittance (a phi: 0 where the volume wasn't read)
+    visible = ir.unary[ms["s"]][1]
+    layer = None  # (variants without the layer map: S is the transmittance alone)
+    if ir.binops.get(visible, ("",))[0] == "fmul":
+        factors = ir.binops[visible][1:]
+        is_phi = [bool(PHI.match(ir.lines[ir.defs[o]])) if o in ir.defs else False for o in factors]
+        need(sum(is_phi) == 1, f"{visible}: {sum(is_phi)} of its factors are the transmittance")
+        layer = factors[0] if is_phi[1] else factors[1]
+    # the march's weight: it runs if (S > 0 and w > 0)
+    k = ir.defs[index]
+    while not re.match(r"\s+br label ", ir.lines[k]):
+        k -= 1
+    k2 = k
+    while not re.match(r"\s+br i1 ", ir.lines[k2]):
+        k2 -= 1
+    m = re.match(r"\s+br i1 (\S+), ", ir.lines[k2])
+    m2 = re.match(rf"\s+{re.escape(m[1])} = and i1 ({V}), ({V})", ir.lines[ir.defs[m[1]]])
+    need(m2, f"{m[1]}: the march's condition isn't an and")
+    weights = []
+    for c in (m2[1], m2[2]):
+        m3 = re.match(rf"\s+{re.escape(c)} = fcmp fast ogt float ({V}), 0\.000000e\+00", ir.lines[ir.defs[c]])
+        need(m3, f"{c}: not a test of a value above 0")
+        if m3[1] != visible:
+            weights.append(m3[1])
+    need(len(weights) == 1, f"{len(weights)} weights of the march")
+    # each channel's E * P * S'
+    terms, phase_of = [], []
+    for c in range(3):
+        found = []
+        for ep, (k3, a, b) in ir.binops.items():
+            if k3 != "fmul" or sun[c] not in (a, b):
+                continue
+            phase = b if a == sun[c] else a
+            if not (phase.startswith("%") and any(reaches(ir, phase, add) for add in ms["adds"])):
+                continue
+            for eps, (k4, p, q) in ir.binops.items():
+                if k4 == "fmul" and ep in (p, q):
+                    found.append((eps, ep, q if p == ep else p))
+                    phase_of.append(phase)
+        need(len(found) == 1, f"channel {c}: {len(found)} products of the sun term")
+        terms.append(found[0])
+    return {"index": index, "index_f": index_f, "step": step, "scale": scales.pop(), "depth": edges["depth"],
+            "depth_q": depth_q, "first": picked[0], "last": picked[-1], "sun": [sun[0], sun[1], sun[2]],
+            "optical": sums[0], "layer": layer, "weight": weights[0], "terms": terms, "phases": len(ms["adds"]),
+            "phase": phase_of}
+
+
+def apply_cloud_tilt_view(ir: Ir, march: dict | None, site: dict) -> str:
+    """ch_volumetric_clouds_render: the view of the depth field's slope toward the sun (DEBUG_CLOUD_TILT),
+    each step's radiance as without it while that bit is off."""
+    if march is None:
+        return "tilt view: no short march"
+    index, index_f = march["index"], march["index_f"]
+    head = ir.defs[index]
+    m = re.match(rf"\s+{re.escape(index)} = phi i32 \[ \S+, ({V}) \], \[ \S+, ({V}) \]", ir.lines[head])
+    need(m, f"{index}: unexpected form {ir.lines[head].strip()}")
+    before, latch = m[1], m[2]
+    n = next((i for i, l in enumerate(ir.lines) if re.match(rf"\s+{V} = add nuw nsw i32 {re.escape(index)}, 1$", l)), None)
+    need(n is not None, f"{index}: no increment")
+    need(march["depth_q"] in ir.defs and ir.defs[march["depth_q"]] < n, f"{march['depth_q']}: gone from the march")
+    k = n
+    while not re.match(r"\s+br ", ir.lines[k]):
+        k += 1
+    m = re.match(r"\s+br i1 \S+, label (\S+), label (\S+)", ir.lines[k])
+    need(m, f"{index}: the march doesn't end in a conditional branch")
+    i = head
+    while not (ir.lines[i].startswith("; <label>:") or re.match(r"[\w.]+:$", ir.lines[i])):
+        i -= 1
+    top = "%" + (ir.lines[i].split(":")[1].split()[0] if ir.lines[i].startswith(";") else ir.lines[i].rstrip(":"))
+    leave = [l for l in (m[1], m[2]) if l != top]
+    need(len(leave) == 1, f"{index}: the march's exit from {top}")
+
+    def block(label):
+        tops = [j for j, l in enumerate(ir.lines)
+                if re.match(rf"; <label>:{re.escape(label[1:])}\b", l) or l.rstrip() == f"{label[1:]}:"]
+        need(len(tops) == 1, f"no block {label}")
+        return tops[0]
+    k = block(leave[0])
+    while not re.match(r"\s+(br|ret|switch) ", ir.lines[k]):
+        k += 1
+    m = re.match(r"\s+br label (\S+)", ir.lines[k])
+    need(m, f"{leave[0]}: doesn't go on to one block")
+    merge = block(m[1])
+    labels = re.findall(r"\[ [^\[\]]+?, (%[\w.]+) \]", ir.lines[merge + 1])
+    need(leave[0] in labels and " = phi " in ir.lines[merge + 1], f"{m[1]}: no phi from {leave[0]}")
+
+    em = Emitter("tv.m")
+    full = em.mul(em.mul(index_f, em.add(index_f, -1.0)), march["step"] / 2.0)
+    along = em.max(em.mad(em.mul(index_f, march["step"]), march["scale"], full), 1.0)
+    outside = em.sub(0.0, along)
+    slope = em.div(em.sub(em.max(march["depth"], outside), em.max(march["depth_q"], outside)), along)
+    clamped = em.max(em.min(slope, 1.0), -1.0)
+    raw = em.div(em.sub(march["depth"], march["depth_q"]), along)
+    from_first = em.new(f"icmp uge i32 {index}, {march['first']}")
+    to_last = em.new(f"icmp ule i32 {index}, {march['last']}")
+    used = em.new(f"and i1 {from_first}, {to_last}")
+    share = 1.0 / (march["last"] - march["first"] + 1)
+    mu_next = em.add("%mod.tv.mu0", em.select(used, em.mul(clamped, share), 0.0))
+    raw_next = em.add("%mod.tv.raw0", em.select(used, em.mul(raw, share), 0.0))
+    scaled = em.max(em.min(em.div(slope, PLANE_SLOPE_DIV), 1.0), -1.0)
+    f_next = em.add("%mod.tv.f0", em.select(used, em.mul(scaled, share), 0.0))
+    # the optical depth since leaving the sample's own cloud
+    stock_sum = re.search(rf"^\s+({V}) = phi float \[ 0\.000000e\+00, {re.escape(before)} \], \[ {re.escape(march['optical'])}, {re.escape(latch)} \]$",
+                          "\n".join(ir.lines), re.M)
+    need(stock_sum, f"{march['optical']}: no phi for the march's sum")
+    own0, own1 = PLANE_OWN_M
+    far = em.sat(em.mul(em.sub(along, own0), 1.0 / (own1 - own0)))
+    left = em.max("%mod.tv.l0", em.max(em.sat(em.mul(march["depth_q"], -1.0 / PLANE_LEFT_M)), far))
+    other = em.add("%mod.tv.t0", em.mul(left, em.sub(march["optical"], stock_sum[1])))
+    zero = "0.000000e+00"
+    edits = [(n, [*em.lines, ir.lines[n]]),
+             (head, [ir.lines[head],
+                     f"  %mod.tv.mu0 = phi float [ {zero}, {before} ], [ {mu_next}, {latch} ]",
+                     f"  %mod.tv.raw0 = phi float [ {zero}, {before} ], [ {raw_next}, {latch} ]",
+                     f"  %mod.tv.f0 = phi float [ {zero}, {before} ], [ {f_next}, {latch} ]",
+                     f"  %mod.tv.l0 = phi float [ {zero}, {before} ], [ {left}, {latch} ]",
+                     f"  %mod.tv.t0 = phi float [ {zero}, {before} ], [ {other}, {latch} ]"])]
+    def phi(name, value):
+        pairs = ", ".join(f"[ {value if l == leave[0] else zero}, {l} ]" for l in labels)
+        return f"  {name} = phi float {pairs}"
+    edits.append((merge, [ir.lines[merge], phi("%mod.tv.mu", mu_next), phi("%mod.tv.raw", raw_next),
+                          phi("%mod.tv.ran", "1.000000e+00"), phi("%mod.tv.f", f_next),
+                          phi("%mod.tv.d", march["optical"]), phi("%mod.tv.o", other)]))
+
+    # the formula, in place of each channel's E * P * S'
+    pl = Emitter("pl.")
+    f = pl.max("%mod.tv.f", PLANE_F_MIN)
+    num0 = PLANE_A + PLANE_B * PLANE_MU + PLANE_P
+    num1 = PLANE_B + PLANE_C * PLANE_MU
+    reflect = pl.div(pl.mul(f, pl.mad(num1, f, num0)), pl.mul(pl.add(f, PLANE_MU), 4.0))
+    over_pi = pl.mul(reflect, 1.0 / math.pi)
+    # the hue of the sim's sun term: its phase differs by channel, the formula's doesn't, and without that lit spots came
+    # out cooler than the cloud around them at a low sun (user, 6 Nov). The channels' mean stays 1, so no brighter.
+    p_mean = pl.max(pl.mul(pl.add(pl.add(march["phase"][0], march["phase"][1]), march["phase"][2]), 1.0 / 3.0), 1e-4)
+    tints = [pl.div(march["phase"][c], p_mean) for c in range(3)]
+    # (DXIL's Exp is base 2)
+    blocked = pl.exp2(pl.mul("%mod.tv.d", -0.136 * PLANE_KAPPA / math.log(2.0)))
+    shadowed = pl.exp2(pl.mul("%mod.tv.o", -PLANE_KAPPA / math.log(2.0)))
+    facing = pl.sat(pl.div("%mod.tv.f", 0.1))
+    lit = pl.mul(pl.mul(facing, blocked), shadowed)
+    if march["layer"]:
+        lit = pl.mul(lit, march["layer"])
+    lit = pl.mul(pl.mul(lit, march["weight"]), "%mod.cpl")
+    first_term = min(ir.defs[eps] for eps, _, _ in march["terms"])
+    need(first_term > merge, "the sun term comes before the march's end")
+    edits.append((first_term, [*pl.lines, ir.lines[first_term]]))  # (its channel's edit takes that last line's place)
+    terms_x = []
+    for c, (eps, ep, sprime) in enumerate(march["terms"]):
+        j = ir.defs[eps]
+        k = c if march["phases"] == 3 else 0
+        sun = march["sun"][c]
+        terms_x.append((j, [
+            ir.lines[j].replace(f"{eps} = ", f"%mod.pl.o{c} = ", 1),
+            f"  %mod.pl.gs{c} = fmul fast float %mod.gl.t{k}, {sprime}",
+            f"  %mod.pl.g{c} = select i1 %mod.cgloff, float 0.000000e+00, float %mod.pl.gs{c}",
+            f"  %mod.pl.h{c} = fmul fast float {over_pi}, {tints[c]}",
+            f"  %mod.pl.r{c} = fadd fast float %mod.pl.h{c}, %mod.pl.g{c}",
+            f"  %mod.pl.a{c} = fmul fast float %mod.pl.r{c}, %mod.sh.f",
+            f"  %mod.pl.e{c} = fmul fast float %mod.pl.a{c}, {sun}",
+            f"  %mod.pl.d{c} = fsub fast float %mod.pl.e{c}, %mod.pl.o{c}",
+            f"  %mod.pl.q{c} = fsub fast float {sprime}, {f32(PLANE_FADE[0])}",
+            f"  %mod.pl.w{c} = fmul fast float %mod.pl.q{c}, {f32(1.0 / (PLANE_FADE[1] - PLANE_FADE[0]))}",
+            f"  %mod.pl.v{c} = call float @dx.op.unary.f32(i32 7, float %mod.pl.w{c})",
+            f"  %mod.pl.l{c} = fmul fast float {lit}, %mod.pl.v{c}",
+            f"  %mod.pl.m{c} = call float @dx.op.tertiary.f32(i32 46, float %mod.pl.d{c}, float %mod.pl.l{c}, float %mod.pl.o{c})",
+            f"  {eps} = select i1 %mod.cploff, float %mod.pl.o{c}, float %mod.pl.m{c}",
+        ]))
+    edits += terms_x
+
+    first = min(ir.defs[x] for x, _ in site["radiance"])
+    need(first > merge, "the step radiance comes before the march's end")
+    col = Emitter("tv.c")
+    flags = col.new(f"bitcast float {col.ext(col.load('%mod.ah', 0), 0)} to i32")
+    on = col.new(f"icmp ne i32 {col.new(f'and i32 {flags}, {DEBUG_CLOUD_TILT}')}, 0")
+    grey = col.sat(col.mad("%mod.tv.mu", 0.5, 0.5))
+    bands = [(col.cmp("ogt" if limit > 0 else "olt", "%mod.tv.raw", limit), colour) for limit, colour in TILT_BANDS]
+    ran = col.cmp("ogt", "%mod.tv.ran", 0.5)
+    channels = site["radiance"]
+    edits_x = []
+    for c, (x, a) in enumerate(channels):
+        shade = grey
+        if len(channels) == 3:  # (a one-channel variant shows the grey alone)
+            for hit, colour in bands:
+                shade = col.select(hit, colour[c], shade)
+        shade = col.select(ran, shade, TILT_NO_MARCH[c if len(channels) == 3 else 1])
+        sun = march["sun"][min(c, len(march["sun"]) - 1)]
+        colour = col.mul(col.mul(shade, sun), TILT_BRIGHTNESS)
+        j = ir.defs[x]
+        current = f"%mod.in.a{c}" if f"%mod.in.a{c}" in ir.lines[j] else a
+        new = re.sub(rf"{re.escape(current)}(?![\w.])", f"%mod.tv.a{c}", ir.lines[j].split(" = ", 1)[1], count=1)
+        need(new != ir.lines[j].split(" = ", 1)[1], f"{x}: unexpected form {ir.lines[j].strip()}")
+        edits_x.append((j, [f"  %mod.tv.a{c} = select i1 {on}, float {colour}, float {current}", f"  {x} = {new}"]))
+    edits.append((first, [*col.lines, ir.lines[first]]))
+    # (the first channel's line takes both: the colours, then its own edit)
+    merged = {}
+    for j, new_lines in edits + edits_x:
+        if j in merged:
+            merged[j] = merged[j][:-1] + new_lines
+        else:
+            merged[j] = new_lines
+    for j, new_lines in sorted(merged.items(), key=lambda e: -e[0]):
+        ir.lines[j:j + 1] = new_lines
+
+    # Off, none of it runs (guard_run): it was computed and blended away, about a fifth of the mod's work per
+    # in-cloud step and its march's every step, while 94 % of the performance reports have it off (2026-11-13).
+    # The march's sums only for the formula or the tilt view; the formula and each channel's blend only with C36;
+    # the tilt view's colours only with its bit.
+    ir.reindex()
+    run = lambda pattern: [i for i, l in enumerate(ir.lines) if re.match(pattern, l)]
+    sums = run(r"\s+%mod\.tv\.m\d+ = ")
+    guard_run(ir, sums[0], sums[-1] + 1, "%mod.tvon", "tvg",
+              {mu_next: "%mod.tv.mu0", raw_next: "%mod.tv.raw0", f_next: "%mod.tv.f0", left: "%mod.tv.l0",
+               other: "%mod.tv.t0"})
+    formula = run(r"\s+%mod\.pl\.\d+ = ")
+    guard_run(ir, formula[0], formula[-1] + 1, "%mod.cplon", "plg")
+    for c in range(len(march["terms"])):
+        blend = run(rf"\s+%mod\.pl\.(?:gs|g|h|r|a|e|d|q|w|v|l|m){c} = ")
+        guard_run(ir, blend[0], blend[-1] + 1, "%mod.cplon", f"plg{c}", {f"%mod.pl.m{c}": f"%mod.pl.o{c}"})
+    view = run(r"\s+%mod\.tv\.c\d+ = ")
+    k = view.index(ir.defs[on]) + 1  # (the bit's test stays: the channels' selects read it)
+    guard_run(ir, view[k], view[-1] + 1, on, "tvc")
+    return (f"tilt view: march of {march['step']:g} i m, samples {march['first']}-{march['last']}, "
+            f"{len(channels)} channel(s); skipped while off")
+
+
+# Developers, the cost profile (tools/build_ab.py --leave-out): cloud renderer features left out of patch_clouds, so
+# that the A/B mode measures what each one costs. Empty in every build.
+PROFILE_LEAVE_OUT: set[str] = set()
+CLOUD_FEATURES = ("haze", "optical", "untile", "detail", "shape", "types", "ms", "phase", "inside", "fogrec", "tilt",
+                  "dump")
+
+
+# The lean set (2026-11-19): the cloud renderer without the features few use that slow it by their mere presence, the
+# shaders the add-on runs while all of them are off (build/shaders/<crc>.cso); the full set, with them, goes to
+# shaders/full/, for while any is on (atmosphere_mod.cpp, full_wanted). Now the tilt patch: the app's Sun-facing cloud
+# sides (C36) and the developers' tilt view (T17): their sums in the sun march made the cloud pass about 2.7 % slower
+# even with both off, when they never run (their branch at every step, five values carried through the march; RTX
+# 5080, the add-on's switch checked against both sets with C36 0 and on, 19 Nov).
+LEAN_LEAVE_OUT = ("tilt",)
+
+
+def patch_clouds(text: str, lean: bool = False) -> tuple[str, str]:
     """ch_volumetric_clouds_render: the haze colour (T11), the build-up of
     bounced light, crisper edges and the glory (C6-C11), multiple scattering
     (C3-C5) and the forward lobe (C0-C2). The order matters: each step finds the stock
-    patterns the next one rewrites."""
+    patterns the next one rewrites. lean: the lean set, without LEAN_LEAVE_OUT."""
     ir = Ir(text)
     inside_site = find_inside_site(ir)  # (in the stock IR; applied last)
-    colour = apply_cloud_ap(ir)
-    ir.reindex()
-    optical = apply_cloud_optical(ir)  # (before apply_cloud_shape renames the edge ramps)
-    ir.reindex()
-    untile = apply_cloud_untile(ir)  # (its offset coordinates keep their names; the finer octave inherits them)
-    ir.reindex()
+    march = find_sun_march(ir, find_cloud_ms(ir))  # (likewise)
+    leave_out = set(PROFILE_LEAVE_OUT) | (set(LEAN_LEAVE_OUT) if lean else set())
+    need(leave_out <= set(CLOUD_FEATURES), f"unknown cloud features: {sorted(leave_out - set(CLOUD_FEATURES))}")
+
+    def step(feature, apply, *args):
+        if feature in leave_out:
+            return f"{feature} left out (cost profile)"
+        out = apply(ir, *args)
+        ir.reindex()
+        return out
+    colour = step("haze", apply_cloud_ap)
+    optical = step("optical", apply_cloud_optical)  # (before apply_cloud_shape renames the edge ramps)
+    untile = step("untile", apply_cloud_untile)  # (its offset coordinates keep their names; the finer octave inherits them)
     optical += "; " + untile
-    detail = apply_cloud_detail(ir)
-    ir.reindex()
-    shape = apply_cloud_shape(ir)
-    ir.reindex()
-    types = apply_cloud_types(ir)
-    ir.reindex()
-    ms = apply_cloud_ms(ir)
-    ir.reindex()
-    phase = apply_cloud_phase(ir)
-    ir.reindex()
-    inside = apply_cloud_inside(ir, inside_site)
-    ir.reindex()
-    inside += "; " + apply_cloud_fog_record(ir, inside_site)
-    user = append_user_dump(ir)
+    detail = step("detail", apply_cloud_detail)
+    shape = step("shape", apply_cloud_shape)
+    types = step("types", apply_cloud_types)
+    ms = step("ms", apply_cloud_ms)
+    phase = step("phase", apply_cloud_phase)
+    inside = step("inside", apply_cloud_inside, inside_site)
+    inside += "; " + step("fogrec", apply_cloud_fog_record, inside_site)
+    inside += "; " + step("tilt", apply_cloud_tilt_view, march, inside_site)
+    if "types" not in leave_out:
+        types += "; " + guard_cloud_storms(ir)
+        types += "; " + guard_cloud_types_noise(ir)
+        types += "; " + guard_cloud_types(ir)
+    if "shape" not in leave_out:
+        shape += "; " + guard_cloud_shadow(ir)
+    if "detail" not in leave_out:
+        detail += "; " + guard_cloud_detail(ir)
+    if "shape" in leave_out:
+        # (the plane light reads the glory's and the shadow's terms: as without them, 0 and 1)
+        body = "\n".join(ir.lines)
+        entry = next(i for i, l in enumerate(ir.lines) if l.startswith("define void @")) + 1
+        ir.lines[entry:entry] = [f"  {n} = fadd fast float {f32(v)}, 0.000000e+00"
+                                 for n, v in [(f"%mod.gl.t{k}", 0.0) for k in range(3)] + [("%mod.sh.f", 1.0)]
+                                 if re.search(rf"{re.escape(n)}(?![\w.])", body) and n not in ir.defs]
+        ir.reindex()
+    user = step("dump", append_user_dump)
     return finish(ir, cloud=True, debug_uav=True), (f"{colour}; {optical}; {detail}; {shape}; {types}; {ms}; {phase}; "
                                                     f"{inside}; {user}")
 
@@ -5228,6 +6122,29 @@ HAZE_MAGIC = 0x455A4148  # 'HAZE': header word 3 while the add-on writes the row
 HAZE_IDW_KM = 10.0  # (cloud_stations.h kHazeIdwKm: 15 diluted a station's own report ~18 % at the station)
 DEBUG_HAZE_FIELD = 512
 assert HAZE_ROWS + HAZE_ROW_BYTES * ANCHOR_STATIONS <= CLOUD_GEN_REGION + CG_END
+# The in-cloud fog's floor (cloud_stations.h kFogFloorOffset), after the haze rows: float (m MSL), uint
+# FOG_FLOOR_MAGIC while the add-on has one: the nearest METAR station's lowest reported cloud base (or vertical
+# visibility; 5,000 ft with none reported) above its elevation. ch_volumetric_clouds_render's in-cloud fog (C33)
+# fades in over NEAR_FOG_FLOOR_FADE_M above it. The weather volume's slices are 80-110 m thick near the ground, so
+# a low deck can start a slice below its reported base, and its edge ramp fades it in below that: OVC004 at EDDF
+# (111 m) starts some 30 m above the field (slice 3, from 141 m MSL), and the fog took a camera there for the
+# inside of the cloud (2,900 m of mist under the deck became ~20 m; capture 637 at EDDW: OVC003 from 62 m MSL).
+FOG_FLOOR = HAZE_ROWS + HAZE_ROW_BYTES * ANCHOR_STATIONS
+FOG_FLOOR_MAGIC = 0x524F4C46  # 'FLOR'
+assert FOG_FLOOR + 16 <= CLOUD_GEN_REGION + CG_END
+# ... but the METARs describe the live weather only. With layer weather (presets, injected weather: Active Sky) the
+# generator's layer family writes its own from the layers it's given, the lowest covered layer's base (m MSL; above
+# the terrain at the camera's column where the layers are given so, User 6.w > 0; LAYER_FLOOR_NONE_M with none
+# covered), from the centre thread with DebugCapture bit 7, right after the add-on's table (which doesn't reach it):
+# float floor, uint LAYER_FLOOR_MAGIC, uint frame (DebugCapture >> 16), 0. The renderer takes it while it's at most
+# LAYER_FLOOR_FRESH_FRAMES old (the generator runs every ~25 frames), else the METAR floor. The live-weather family's
+# centre thread wipes its magic every run: the frame stamp's 16 bits wrap every 65,536 frames (~18 min), and a record
+# left from the world map's preset weather read as fresh again then (capture 639: 28,727 frames old at EDDW).
+LAYER_FLOOR = FOG_FLOOR + 16
+LAYER_FLOOR_MAGIC = 0x5259414C  # 'LAYR'
+LAYER_FLOOR_FRESH_FRAMES = 300
+LAYER_FLOOR_NONE_M = 1e30
+assert LAYER_FLOOR + 16 <= CLOUD_GEN_REGION + CG_END
 ANCHOR_RADIUS_DEFAULT_M = 20000.0
 # decks: the share of MSFS's dome taper removed (1 = a geometrically flat top) and
 # how far toward the smooth noise channel smooth decks go (1 = the smooth channel only)
@@ -6454,7 +7371,9 @@ def cloud_types_lines(values: dict | None, tx: str, ty: str, terrain: str, share
                       anvil: tuple | None = None, tower: tuple | None = None) -> list[str]:
     """ch_cloudDensity, after the column's stores (in the block they end in;
     ends in a new block): the cloud types (layout above). Without values (the
-    layer family), the centre thread only writes 0 over the magic. shares:
+    layer family), the centre thread only writes 0 over the magic, and the
+    in-cloud fog's floor from its layers (LAYER_FLOOR); with them (the live
+    family), it writes 0 over that floor's magic. shares:
     slice -> the storm cells' stratiform share there (apply_cb_towers), which
     goes to altostratus, the other weights making room; anvil: their (level,
     cover) for the renderer's cirrus, written at ANVIL_REGION; tower: the
@@ -6473,6 +7392,27 @@ def cloud_types_lines(values: dict | None, tx: str, ty: str, terrain: str, share
               f"  %mod.ty.u = call {t} @dx.op.annotateHandle(i32 216, {t} %mod.ty.uh, "
               "%dx.types.ResourceProperties { i32 4107, i32 0 })"]
     if values is None:
+        # ... and the in-cloud fog's floor from the layers (LAYER_FLOOR): the lowest covered base, MSL
+        rr = "%dx.types.CBufRet.f32"
+        floor = [f"  %mod.lf.b = call {rr} @dx.op.cbufferLoadLegacy.f32(i32 59, {t} %mod.cv.user, i32 6)",
+                 f"  %mod.lf.c = call {rr} @dx.op.cbufferLoadLegacy.f32(i32 59, {t} %mod.cv.user, i32 8)"]
+        for j in range(3):
+            floor += [f"  %mod.lf.b{j} = extractvalue {rr} %mod.lf.b, {j}",
+                      f"  %mod.lf.c{j} = extractvalue {rr} %mod.lf.c, {j}",
+                      f"  %mod.lf.k{j} = fcmp fast ogt float %mod.lf.c{j}, 0.000000e+00",
+                      f"  %mod.lf.s{j} = select i1 %mod.lf.k{j}, float %mod.lf.b{j}, float {f32(LAYER_FLOOR_NONE_M)}"]
+        floor += [
+            "  %mod.lf.m0 = call float @dx.op.binary.f32(i32 36, float %mod.lf.s0, float %mod.lf.s1)",
+            "  %mod.lf.m = call float @dx.op.binary.f32(i32 36, float %mod.lf.m0, float %mod.lf.s2)",
+            f"  %mod.lf.w = extractvalue {rr} %mod.lf.b, 3",
+            "  %mod.lf.agl = fcmp fast ogt float %mod.lf.w, 0.000000e+00",
+            f"  %mod.lf.t = select i1 %mod.lf.agl, float {terrain}, float 0.000000e+00",
+            "  %mod.lf.h = fadd fast float %mod.lf.m, %mod.lf.t",
+            "  %mod.lf.hi = bitcast float %mod.lf.h to i32",
+            "  %mod.lf.fr = lshr i32 %mod.cv.flags, 16",
+            f"  call void @dx.op.rawBufferStore.i32(i32 140, {t} %mod.ty.u, i32 {LAYER_FLOOR}, i32 undef, "
+            f"i32 %mod.lf.hi, i32 {LAYER_FLOOR_MAGIC}, i32 %mod.lf.fr, i32 0, i8 15, i32 4)",
+        ]
         return lines + [
             "  br i1 %mod.ty.c, label %mod.cgb.tyz, label %mod.cgb.tyend",
             "",
@@ -6480,6 +7420,7 @@ def cloud_types_lines(values: dict | None, tx: str, ty: str, terrain: str, share
             *handle,
             f"  call void @dx.op.rawBufferStore.i32(i32 140, {t} %mod.ty.u, i32 {TYPES_REGION}, i32 undef, i32 0, "
             "i32 undef, i32 undef, i32 undef, i8 1, i32 4)",
+            *floor,
             "  br label %mod.cgb.tyend",
             "",
             "mod.cgb.tyend:",
@@ -6511,6 +7452,9 @@ def cloud_types_lines(values: dict | None, tx: str, ty: str, terrain: str, share
         "  %mod.ty.fr = lshr i32 %mod.cv.flags, 16",
         f"  call void @dx.op.rawBufferStore.i32(i32 140, {t} %mod.ty.u, i32 {TYPES_REGION}, i32 undef, "
         f"i32 {TYPES_MAGIC}, i32 %mod.ty.fr, i32 %mod.cv.n, i32 %mod.ty.oi, i8 15, i32 4)",
+        # (live weather: no layer floor, LAYER_FLOOR's magic wiped every run)
+        f"  call void @dx.op.rawBufferStore.i32(i32 140, {t} %mod.ty.u, i32 {LAYER_FLOOR + 4}, i32 undef, i32 0, "
+        "i32 undef, i32 undef, i32 undef, i8 1, i32 4)",
         "  br label %mod.cgb.tyw",
         "",
         "mod.cgb.tyw:",
@@ -6554,34 +7498,152 @@ def cloud_types_lines(values: dict | None, tx: str, ty: str, terrain: str, share
     return lines + ["  br label %mod.cgb.tyend", "", "mod.cgb.tyend:"]
 
 
-def apply_deck_tops(ir: Ir) -> str:
+# Experiment, the sliced-cake layer (notes/xplane/gaps). MSFS's weather map gives a whole region one layer, and in the
+# captured volumes the shape stays near 0 through it and then drops by about .3 within one slice, more than the
+# erosion's reach (+.0625), so the erosion can't move the top: at Paros 67 % of the columns end in one slice. All in
+# the generator, so every march and the shadows see the same shape, and nothing runs per frame.
+# DebugCapture bit 15, gentle tops: going up, the shape falls by at most TOP_SLOPE_PER_KM, whatever the kind of cloud,
+# and only outside the surface (TOP_CAP_X, one 8-bit step below 0), so that the erosion decides where a top ends.
+# Bases stay flat: it only acts going up.
+# ... and C30's slot < 0, rising air, strength -C30 (the render shaders read max(C30, 0)): air doesn't rise the same everywhere, so each place gets a lift
+# (0..1, a coarse level of MSFS's own shape noise: a cloud's middle lifts most, neighbours differ, and it drifts with the
+# clouds). The more lift, the slower the shape falls going up, so the erosion carries the cloud up to TOP_RISE_KM[1]
+# above where it would have ended, and the extinction carries on up with it (thinning over TOP_RISE_CARRY_KM), or the
+# tall parts would be thin. Zero lift is gentle tops. Spread of the visible tops (p10-p90) about 1.9 x. Stopping weak
+# columns low inside the layer was tried: it lost 19 % of the cloud seen from above and added no spread.
+# TOP_RISE_COMP holds that cover. Offline with stand-in erosion noise it isn't reliable, so it's set from the screen,
+# straight down in the sim. Flattened decks keep the gentle slope and get no rising air, nor do the slices above them in
+# that column (stratiform tops are capped; the deck's own slices alone weren't enough: towers grew out of an overcast,
+# user's test at LJLJ, 6 Nov). The inside of a cloud (towers) isn't touched, and it stops at TOP_RISE_SLICES (6 km).
+DEBUG_CLOUD_TOPS = 1 << 15
+TOP_SLOPE_PER_KM = 0.128  # (about .04 per slice at 1.5 km, the DECK_SLOPE that decks already have)
+TOP_CAP_X = 127.0 / 255.0
+TOP_ERODE_REACH = 0.0625  # the erosion's most, in shape units
+TOP_RISE_KM = (TOP_ERODE_REACH / TOP_SLOPE_PER_KM, 2.5)  # how far the shape takes to fall out of the erosion's reach, at lift 0 and 1
+TOP_RISE_POWER = 2  # many low, few tall
+TOP_RISE_COMP = 0.0  # (measured on screen, straight down; offline's -.006 lost 31 % of the cloud in the sim)
+# Far down only the erosion's rare peaks still make cloud, and they float detached above the tops. So the shape falls
+# faster the further down it is, 1 + TOP_RISE_CURVE_X (depth / TOP_ERODE_REACH)^2 times. A soft curve: a sharp bend made
+# the walls again (edges at the surface where the shape falls past the erosion's reach within a column: 7-8 %, here 2-3 %,
+# off and gentle tops 3-4 %; the rare peaks' share falls by about a fifth).
+TOP_RISE_CURVE_X = 2.0
+TOP_RISE_CARRY_KM = 3.0
+TOP_RISE_SLICES = 20
+TOP_RISE_W = 0.3  # the noise's depth: about 1.3 km up, where its pattern matches the low slices'
+TOP_RISE_LOD = 1.0  # above the level the shape's lookup uses (.6 km columns): about 1.2 km
+TOP_RISE_MIX = (0.2, 0.2, 0.35, 0.25)  # x and y vary over many km, z and w from cloud to cloud
+TOP_RISE_NOISE = (0.746, 0.894)  # p5 and p95 of the mix at that level (t4's texels, capture 505)
+TOP_RISE_INSIDE_X = (0.55, 0.60)  # stored shape: untouched from the second value up
+TOP_RISE_RAISED_X = 0.01  # the stored shape raised by this much: the extinction carries on fully
+
+
+def top_limit(k: int) -> float:
+    """The most the stored shape falls from slice k - 1 to slice k (the slices are 15.625 (k + .5)^2 m up)."""
+    return TOP_SLOPE_PER_KM * (31.25 * k / 1000.0) / 2.0
+
+
+def find_shape_noise_lookup(ir: Ir, text: str) -> dict:
+    """ch_cloudDensity: the first lookup of the shape noise t4 (handles, u, v, level) and its line."""
+    raw = binding_handle(text, "t", 4)
+    need(raw, "no t4")
+    handles = set(re.findall(rf"(%\d+) = call %dx\.types\.Handle @dx\.op\.annotateHandle\(i32 216, %dx\.types\.Handle {re.escape(raw)},", text))
+    for i, line in enumerate(ir.lines):
+        m = re.match(rf"\s+{V} = call %dx\.types\.ResRet\.f32 @dx\.op\.sampleLevel\.f32\(i32 62, %dx\.types\.Handle ({V}), "
+                     rf"%dx\.types\.Handle ({V}), float ({V}), float ({V}), float [^,]+, float undef, i32 0, i32 0, i32 0, "
+                     rf"float ({V})\)", line)
+        if m and m[1] in handles:
+            return {"at": i, "tex": m[1], "sampler": m[2], "u": m[3], "v": m[4], "lod": m[5]}
+    need(False, "no lookup of the shape noise")
+
+
+def apply_deck_tops(ir: Ir, text: str, values: dict) -> str:
     """ch_cloudDensity, live-weather family, after the towers: going up from a
     flattened slice k (its flat top fl_k, apply_metar_anchor), the stored shape
     x_k+1 rises toward x'_k - DECK_SLOPE / 2 by sat(fl_k / DECK_FLATTEN), x'_k
-    being slice k's stored shape after this. Exactly stock where fl_k = 0."""
+    being slice k's stored shape after this. Exactly stock where fl_k = 0.
+    With DebugCapture bit 15 also the gentle tops and rising air above."""
     stores = {}
     for i, line in enumerate(ir.lines):
         m = re.match(r"(\s+call void @dx\.op\.textureStore\.f32\(i32 67, %dx\.types\.Handle \S+, i32 \S+, i32 \S+, "
-                     r"i32 (\d+), )float ([^,]+), (float [^,]+, float [^,]+, float [^,]+, i8 15\).*)$", line)
+                     r"i32 (\d+), )float ([^,]+), float ([^,]+), (float [^,]+, float [^,]+, i8 15\).*)$", line)
         if m:
             stores[int(m[2])] = (i, m)
     need(sorted(stores) == list(range(CG_SLICES)), "not 32 slice stores")
     need(all(stores[k][0] < stores[k + 1][0] for k in range(CG_SLICES - 1)), "the slice stores aren't in order")
-    x_prev = stores[0][1][3]
+    first = stores[1][0]
+    look = find_shape_noise_lookup(ir, text)
+    need(look["at"] in dominating_lines(ir, first), "the shape noise's lookup doesn't reach the stores")
+    em = Emitter("gt.")
+    own = em.sat(em.sub(0.0, "%mod.C30"))
+    mx, my, mz, mw = TOP_RISE_MIX
+    noise = em.mad("%mod.gt.nx", mx, em.mad("%mod.gt.ny", my, em.mad("%mod.gt.nz", mz, em.mul("%mod.gt.nw", mw))))
+    lo, hi = TOP_RISE_NOISE
+    lift = em.sat(em.mul(em.sub(noise, lo), 1.0 / (hi - lo)))
+    em.lines.append(f"  %mod.gt.lift = fadd fast float {lift}, 0.000000e+00")
+    d0, d1 = TOP_RISE_KM
+    lifted = lift
+    for _ in range(TOP_RISE_POWER - 1):
+        lifted = em.mul(lifted, lift)
+    climb = em.mad(lifted, d1 - d0, d0)
+    slope = em.mad(own, em.sub(em.div(TOP_ERODE_REACH, climb), TOP_SLOPE_PER_KM), TOP_SLOPE_PER_KM)
+    comp = em.mul(own, TOP_RISE_COMP / 2.0)
+    head = [f"  %mod.gt.b = and i32 %mod.ma.flags, {DEBUG_CLOUD_TOPS}", "  %mod.gt.on = icmp ne i32 %mod.gt.b, 0"] + em.lines
+    x_prev, y_prev = stores[0][1][3], stores[0][1][4]
+    deck_below = 0.0
     edits = []
+    x0, x1 = TOP_RISE_INSIDE_X
     for k in range(1, WEATHER_SLICES):
         i, m = stores[k]
         fl = f"%mod.ma.k{k - 1}.fl"
-        need(fl in ir.defs, f"slice {k - 1}: no flat top")
+        here = f"%mod.ma.k{k}.fl"
+        need(fl in ir.defs and here in ir.defs, f"slice {k - 1}: no flat top")
         em = Emitter(f"dt{k}.")
         a = em.sat(em.mul(fl, 1.0 / DECK_FLATTEN))
+        flat = em.cmp("ogt", fl, 0.0)
         rise = em.max(em.sub(em.sub(x_prev, DECK_SLOPE / 2), m[3]), 0.0)
-        x = em.select(em.cmp("ogt", fl, 0.0), em.mad(a, rise, m[3]), m[3])
-        edits.append((i, em.lines + [f"{m[1]}float {x}, {m[4]}"]))
-        x_prev = x
+        off = em.select(flat, em.mad(a, rise, m[3]), m[3])
+        # the experiment
+        near = em.sat(em.mul(em.sub(x1, m[3]), 1.0 / (x1 - x0)))
+        open_top = em.sub(1.0, em.sat(em.mul(here, 1.0 / DECK_FLATTEN)))
+        shaped = em.sat(em.add(m[3], em.mul(em.mul(comp, near), open_top)))
+        rise_on = em.max(em.sub(em.sub(x_prev, DECK_SLOPE / 2), shaped), 0.0)
+        on = em.select(flat, em.mad(a, rise_on, shaped), shaped)
+        if k < TOP_RISE_SLICES:
+            deck_below = em.max(a, deck_below)
+            risen = em.mul(em.sub(1.0, deck_below), own)
+            local = em.mad(deck_below, em.sub(TOP_SLOPE_PER_KM, slope), slope)  # (a flattened deck below: the gentle slope)
+            depth = em.sat(em.mul(em.sub(0.5, x_prev), 2.0 / TOP_ERODE_REACH))
+            curve = em.mul(risen, em.mul(em.mul(depth, depth), TOP_RISE_CURVE_X))
+            limit = em.mul(em.mul(local, top_limit(k) / TOP_SLOPE_PER_KM), em.add(curve, 1.0))
+        else:
+            limit = top_limit(k)
+        gentle = em.max(on, em.min(em.sub(x_prev, limit), TOP_CAP_X))
+        x = em.select("%mod.gt.on", gentle, off)
+        if k < TOP_RISE_SLICES:
+            raised = em.sat(em.mul(em.sub(gentle, m[3]), 1.0 / TOP_RISE_RAISED_X))
+            thin = math.exp(-(31.25 * k / 1000.0) / TOP_RISE_CARRY_KM / 2.0)
+            carry = em.add(em.mul(em.sub(y_prev, 0.5), thin), 0.5)
+            more = em.mul(em.mul(raised, risen), em.max(em.sub(carry, m[4]), 0.0))
+            y = em.select("%mod.gt.on", em.add(m[4], more), m[4])
+        else:
+            y = m[4]
+        edits.append((i, em.lines + [f"{m[1]}float {x}, float {y}, {m[5]}"]))
+        x_prev, y_prev = x, y
     for i, lines in sorted(edits, key=lambda e: -e[0]):
         ir.lines[i:i + 1] = lines
-    return f"deck tops: the shape drops at most {DECK_SLOPE} per slice above flattened slices ({len(edits)} stores)"
+    ir.lines[first:first] = head
+    rr = "%dx.types.ResRet.f32"
+    ir.lines[look["at"] + 1:look["at"] + 1] = [
+        f"  %mod.gt.l = fadd fast float {look['lod']}, {f32(TOP_RISE_LOD)}",
+        f"  %mod.gt.t = call {rr} @dx.op.sampleLevel.f32(i32 62, %dx.types.Handle {look['tex']}, %dx.types.Handle {look['sampler']}, "
+        f"float {look['u']}, float {look['v']}, float {f32(TOP_RISE_W)}, float undef, i32 0, i32 0, i32 0, float %mod.gt.l)",
+        f"  %mod.gt.nx = extractvalue {rr} %mod.gt.t, 0",
+        f"  %mod.gt.ny = extractvalue {rr} %mod.gt.t, 1",
+        f"  %mod.gt.nz = extractvalue {rr} %mod.gt.t, 2",
+        f"  %mod.gt.nw = extractvalue {rr} %mod.gt.t, 3",
+    ]
+    return (f"deck tops: the shape drops at most {DECK_SLOPE} per slice above flattened slices; gentle tops at "
+            f"{TOP_SLOPE_PER_KM} per km and rising air with DebugCapture bit 15 ({len(edits)} stores)")
 
 
 def patch_cloud_gen_capture(text: str) -> tuple[str, str]:
@@ -6601,7 +7663,7 @@ def patch_cloud_gen_capture(text: str) -> tuple[str, str]:
         ir.reindex()
         anchor += "; " + apply_cb_towers(ir, text, values)
         ir.reindex()
-        anchor += "; " + apply_deck_tops(ir)
+        anchor += "; " + apply_deck_tops(ir, text, values)
         ir.reindex()
     tids = re.findall(r"^\s+(%[\w.]+) = call i32 @dx\.op\.threadId\.i32\(i32 93, i32 ([01])\)", text, re.M)
     tid = {int(c): n for n, c in tids}
@@ -6757,7 +7819,7 @@ def patch_cloud_gen_capture(text: str) -> tuple[str, str]:
                 dims.append(f"%mod.cg.d{reg}.{k}")
             store_words("%mod.cg.u", str(base + CG_DIMS + 16 * j), dims, hdr, f"cg.dd{reg}")
     store_cbuffer("%mod.cg.u", "%mod.cg.user", CG_USER_REGS, base + CG_USER, hdr, "cg.ur")
-    store_cbuffer("%mod.cg.u", "%mod.cah", CLOUD_PARAMS_SIZE // 16, base + CG_CLOUD, hdr, "cg.cr")
+    store_cbuffer("%mod.cg.u", "%mod.cah", CLOUD_TUNABLES_SIZE // 16, base + CG_CLOUD, hdr, "cg.cr")
     if post:
         store_cbuffer("%mod.cg.u", "%mod.cg.post", CG_POST_REGS, base + CG_POST, hdr, "cg.pr")
     r += [
@@ -6979,13 +8041,15 @@ def run_jobs(function, jobs: list, workers: int):
 
 
 def patch_all(keep_ir: bool = False, root: Path | None = None, dxc: Path | None = None,
-              strict: bool = True, workers: int | None = None) -> int:
+              strict: bool = True, workers: int | None = None, mod_space: int | None = None) -> int:
     """Patch every manifest target; returns the number of failures. root holds
     shaders/manifest.json and extracted/ and receives build/ (the project by
     default; the installer passes its work folder and its dxc).
     strict = False: a target the patterns don't recognise (a sim update) is
     reported and skipped, whatever the error.
-    workers: processes to use (default: up to 8, one core spare)."""
+    workers: processes to use (default: up to 8, one core spare).
+    mod_space: the register space of the mod's bindings (default MOD_SPACE); the
+    add-on must use the same one (ReShade.ini [ATMOSPHEREMOD] RegisterSpace)."""
     root = root or ROOT
     dxc = dxc or find_dxc()
     manifest = json.loads((root / "shaders" / "manifest.json").read_text())
@@ -6995,7 +8059,8 @@ def patch_all(keep_ir: bool = False, root: Path | None = None, dxc: Path | None 
         entry = target["entry"]
         blobs = sorted({root / "extracted" / row["path"] for row in index if row["entry"] == entry})
         crcs = target.get("crcs", "all")
-        jobs += [(target, (blob, target.get("kind", "medium"), target.get("args", {}), keep_ir, dxc))
+        jobs += [(target, (blob, target.get("kind", "medium"), target.get("args", {}), keep_ir, dxc,
+                           MOD_SPACE if mod_space is None else mod_space))
                  for blob in blobs if crcs == "all" or blob.name.split(".")[0] in crcs]
     # (thousands of forward-pass variants: patched and assembled in worker processes)
     if workers is None:
@@ -7006,7 +8071,8 @@ def patch_all(keep_ir: bool = False, root: Path | None = None, dxc: Path | None 
         for (target, _), (crc, status, message, code, ir_text) in zip(jobs, results):
             entry = target["entry"]
             if status == "skip":
-                skipped[entry] = skipped.get(entry, 0) + 1
+                key = entry + (f" ({target['out']})" if target.get("out") else "")
+                skipped[key] = skipped.get(key, 0) + 1
                 continue
             if status == "error" and strict:
                 raise RuntimeError(f"{entry} {crc}:\n{message}")
@@ -7014,7 +8080,7 @@ def patch_all(keep_ir: bool = False, root: Path | None = None, dxc: Path | None 
                 print(f"{entry} {crc}: {message.strip()}")
                 failures += 1
                 continue
-            out_dir = root / "build" / ("patched" if target.get("lab_only") else "shaders")
+            out_dir = root / "build" / ("patched" if target.get("lab_only") else "shaders") / target.get("out", "")
             out_dir.mkdir(parents=True, exist_ok=True)
             if keep_ir:
                 ir_dir = root / "build" / "patched" / "ir"
@@ -7037,8 +8103,8 @@ def _patch_job(job: tuple) -> tuple:
     """One target variant (patch_all; also in a worker process): (crc, status,
     message, DXIL, IR), status ok, skip, fail or error (an unexpected exception,
     its traceback in message)."""
-    global _WORKER_ASSEMBLER
-    blob, kind, args, keep_ir, dxc = job
+    global _WORKER_ASSEMBLER, MOD_SPACE
+    blob, kind, args, keep_ir, dxc, MOD_SPACE = job  # (in the job: spawned workers don't see the parent's)
     crc = blob.name.split(".")[0]
     try:
         patched, summary = PATCHES[kind](disassemble(blob, dxc), **args)
@@ -7055,6 +8121,13 @@ def _patch_job(job: tuple) -> tuple:
     except AssemblyError as e:
         return crc, "fail", str(e), None, None
     return crc, "ok", summary, code, patched if keep_ir else None
+
+
+# The cloud cbuffer's layout (cloud_prologue_lines): C0..C35, then the cloud constants the add-on computes from them
+# (addon/src/cloud_constants.h, generated by tools/gen_cloud_constants.py from cloud_constant_lines).
+CLOUD_CONSTANTS = cloud_constant_names()
+CLOUD_PARAMS_SIZE = CLOUD_TUNABLES_SIZE + 16 * -(-len(CLOUD_CONSTANTS) // 4)
+assert CLOUD_PARAMS_SIZE % 16 == 0 and CLOUD_PARAMS_SIZE <= CLOUD_SETTINGS_SLOT_BYTES
 
 
 def main() -> None:

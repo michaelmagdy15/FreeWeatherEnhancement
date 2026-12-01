@@ -40,13 +40,23 @@ public class AltitudeReferenceTests
     [Fact]
     public void MergedClouds_KeepStationRelativeDisplayHeights()
     {
-        var metar = new MetarData { Clouds = new() {
+        // Overlapping layers (200 ft separation) merge cleanly while retaining station-relative heights
+        var overlapping = new MetarData { Clouds = new() {
+            new() { BaseFeet = 1000, Coverage = "BKN", Type = "BKN" },
+            new() { BaseFeet = 1200, Coverage = "OVC", Type = "OVC" } } };
+        var cloud = Assert.Single(new CloudLayerBuilder().BuildCloudLayers(overlapping, null, 5434));
+        Assert.Equal(1000, cloud.BaseFeetAgl, 6);
+        Assert.Equal(5200, cloud.TopFeetAgl, 6);
+        Assert.Equal(6434 * 0.3048, cloud.BaseMeters, 6);
+
+        // Distinct separated decks (1,000 ft separation) remain separate layers with station-relative heights
+        var separated = new MetarData { Clouds = new() {
             new() { BaseFeet = 1000, Coverage = "BKN", Type = "BKN" },
             new() { BaseFeet = 2000, Coverage = "OVC", Type = "OVC" } } };
-        var cloud = Assert.Single(new CloudLayerBuilder().BuildCloudLayers(metar, null, 5434));
-        Assert.Equal(1000, cloud.BaseFeetAgl, 6);
-        Assert.Equal(6000, cloud.TopFeetAgl, 6);
-        Assert.Equal(6434 * 0.3048, cloud.BaseMeters, 6);
+        var layers = new CloudLayerBuilder().BuildCloudLayers(separated, null, 5434);
+        Assert.Equal(2, layers.Count);
+        Assert.Equal(1000, layers[0].BaseFeetAgl, 6);
+        Assert.Equal(2000, layers[1].BaseFeetAgl, 6);
     }
 
     [Fact]

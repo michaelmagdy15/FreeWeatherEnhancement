@@ -7,6 +7,11 @@ public class CloudLayerBuilder
     private const double FEET_TO_METERS = WeatherUnits.FeetToMeters;
     private const int MAX_LAYERS = 24;
 
+    /// <summary>
+    /// Controls whether optional boundary-layer stratus fog decks are synthesized from FG/low visibility.
+    /// </summary>
+    public bool GenerateBoundaryFogLayer { get; set; } = true;
+
     public List<CloudLayer> BuildCloudLayers(MetarData metar, WindsAloftData? windsAloft)
         => BuildCloudLayers(metar, windsAloft, 0);
 
@@ -22,9 +27,28 @@ public class CloudLayerBuilder
 
         if (metar?.Clouds != null && metar.Clouds.Count > 0)
         {
-            foreach (var metarCloud in metar.Clouds)
+            var orderedMetarClouds = metar.Clouds.OrderBy(c => c.BaseFeet).ToList();
+            for (int i = 0; i < orderedMetarClouds.Count; i++)
             {
+                var metarCloud = orderedMetarClouds[i];
                 var thickness = EstimateLayerThickness(metarCloud.Type);
+                var isCb = string.Equals(metarCloud.Type, "CB", StringComparison.OrdinalIgnoreCase);
+                var isTcu = string.Equals(metarCloud.Type, "TCU", StringComparison.OrdinalIgnoreCase);
+                if (!isCb && !isTcu && i + 1 < orderedMetarClouds.Count)
+                {
+                    var gapToNextFt = orderedMetarClouds[i + 1].BaseFeet - metarCloud.BaseFeet;
+                    if (gapToNextFt > 400)
+                    {
+                        thickness = (int)Math.Min(thickness, Math.Max(400, gapToNextFt - 250));
+                    }
+                }
+
+                var layerType = isCb
+                    ? CloudType.CB
+                    : isTcu
+                        ? CloudType.TCU
+                        : MapToCloudType(metarCloud.Coverage);
+
                 layers.Add(new CloudLayer
                 {
                     BaseMeters = Math.Max(0, (stationElevationFeet + metarCloud.BaseFeet) * FEET_TO_METERS),
@@ -33,8 +57,9 @@ public class CloudLayerBuilder
                     TopFeetAgl = metarCloud.BaseFeet + thickness,
                     Density = MapCoverageToDensity(metarCloud.Coverage),
                     Scattering = MapCloudTypeToScattering(metarCloud.Type),
-                    Type = MapToCloudType(metarCloud.Coverage),
-                    CoveragePercent = MapCoverageToPercent(metarCloud.Coverage)
+                    Type = layerType,
+                    CoveragePercent = MapCoverageToPercent(metarCloud.Coverage),
+                    IsConvective = isCb || isTcu
                 });
             }
         }
@@ -48,7 +73,7 @@ public class CloudLayerBuilder
         var hasLowVis = metar != null && metar.VisibilityMeters > 0 && metar.VisibilityMeters <= 1600;
         var isFog = !hasExplicitClear && (hasFogPhenomenon || hasLowVis);
 
-        if (isFog && !layers.Any(l => l.BaseFeetAgl <= 150 && l.CoveragePercent >= 0.7))
+        if (GenerateBoundaryFogLayer && isFog && !layers.Any(l => l.BaseFeetAgl <= 150 && l.CoveragePercent >= 0.7))
         {
             layers.Insert(0, new CloudLayer
             {
@@ -72,19 +97,20 @@ public class CloudLayerBuilder
                 if (isClearAtSurface && level.AltitudeMeters - elevationMeters < 3000)
                     continue;
 
-                if (level.CloudCoverPercent > 0)
+                if (level.CloudCoverPercent >= 15)
                 {
-                    if (level.CloudCoverPercent < 45) continue;
-
+                    double halfThickM = level.AltitudeMeters < 5000 ? 300.0 : 500.0;
                     var existingLayer = FindOverlappingLayer(layers, level.AltitudeMeters);
                     if (existingLayer == null)
                     {
+                        var botM = Math.Max(Math.Max(0, elevationMeters), level.AltitudeMeters - halfThickM);
+                        var topM = level.AltitudeMeters + halfThickM;
                         layers.Add(new CloudLayer
                         {
-                            BaseMeters = Math.Max(Math.Max(0, elevationMeters), level.AltitudeMeters - 500),
-                            TopMeters = level.AltitudeMeters + 500,
-                            BaseFeetAgl = Math.Max(0, (level.AltitudeMeters - 500) / FEET_TO_METERS - stationElevationFeet),
-                            TopFeetAgl = (level.AltitudeMeters + 500) / FEET_TO_METERS - stationElevationFeet,
+                            BaseMeters = botM,
+                            TopMeters = topM,
+                            BaseFeetAgl = Math.Max(0, botM / FEET_TO_METERS - stationElevationFeet),
+                            TopFeetAgl = topM / FEET_TO_METERS - stationElevationFeet,
                             Density = MapCloudCoverToDensity(level.CloudCoverPercent),
                             Scattering = EstimateScattering(level),
                             Type = EstimateCloudType(level),
@@ -92,17 +118,20 @@ public class CloudLayerBuilder
                         });
                     }
                 }
-                else if (level.RelativeHumidity >= 85)
+                else if (level.RelativeHumidity >= 82)
                 {
+                    double halfThickM = level.AltitudeMeters < 5000 ? 300.0 : 500.0;
                     var existingLayer = FindOverlappingLayer(layers, level.AltitudeMeters);
                     if (existingLayer == null)
                     {
+                        var botM = Math.Max(Math.Max(0, elevationMeters), level.AltitudeMeters - halfThickM);
+                        var topM = level.AltitudeMeters + halfThickM;
                         layers.Add(new CloudLayer
                         {
-                            BaseMeters = Math.Max(Math.Max(0, elevationMeters), level.AltitudeMeters - 500),
-                            TopMeters = level.AltitudeMeters + 500,
-                            BaseFeetAgl = Math.Max(0, (level.AltitudeMeters - 500) / FEET_TO_METERS - stationElevationFeet),
-                            TopFeetAgl = (level.AltitudeMeters + 500) / FEET_TO_METERS - stationElevationFeet,
+                            BaseMeters = botM,
+                            TopMeters = topM,
+                            BaseFeetAgl = Math.Max(0, botM / FEET_TO_METERS - stationElevationFeet),
+                            TopFeetAgl = topM / FEET_TO_METERS - stationElevationFeet,
                             Density = MapHumidityToDensity(level.RelativeHumidity),
                             Scattering = EstimateScattering(level),
                             Type = EstimateCloudType(level),
@@ -195,10 +224,11 @@ public class CloudLayerBuilder
     private double MapCloudCoverToDensity(double cloudCoverPercent)
     {
         if (cloudCoverPercent >= 95) return 1.0;
-        if (cloudCoverPercent >= 85) return 0.8;
-        if (cloudCoverPercent >= 70) return 0.6;
-        if (cloudCoverPercent >= 55) return 0.45;
-        return 0.35;
+        if (cloudCoverPercent >= 85) return 0.85;
+        if (cloudCoverPercent >= 70) return 0.65;
+        if (cloudCoverPercent >= 50) return 0.48;
+        if (cloudCoverPercent >= 30) return 0.35;
+        return 0.22;
     }
 
     private double EstimateScattering(PressureLevelData level)
@@ -210,16 +240,18 @@ public class CloudLayerBuilder
 
     private CloudType EstimateCloudType(PressureLevelData level)
     {
-        if (level.AltitudeFeet < 6500) return CloudType.ST;
-        if (level.AltitudeFeet < 20000) return CloudType.SCT;
-        return CloudType.BKN;
+        if (level.AltitudeFeet < 6500)
+            return level.CloudCoverPercent >= 70 ? CloudType.ST : (level.CloudCoverPercent >= 35 ? CloudType.SCT : CloudType.FEW);
+        if (level.AltitudeFeet < 20000)
+            return level.CloudCoverPercent >= 75 ? CloudType.BKN : (level.CloudCoverPercent >= 35 ? CloudType.SCT : CloudType.FEW);
+        return level.CloudCoverPercent >= 80 ? CloudType.BKN : (level.CloudCoverPercent >= 35 ? CloudType.SCT : CloudType.FEW);
     }
 
     private CloudLayer? FindOverlappingLayer(List<CloudLayer> layers, double altitudeMeters)
     {
         return layers.FirstOrDefault(l => 
-            altitudeMeters >= l.BaseMeters - 500 && 
-            altitudeMeters <= l.TopMeters + 500);
+            altitudeMeters >= l.BaseMeters - 150 && 
+            altitudeMeters <= l.TopMeters + 150);
     }
 
     private List<CloudLayer> MergeOverlappingLayers(List<CloudLayer> layers, double stationElevationFeet)
@@ -230,8 +262,8 @@ public class CloudLayerBuilder
         foreach (var layer in sorted)
         {
             var overlapping = merged.FirstOrDefault(l => 
-                layer.BaseMeters <= l.TopMeters + 200 && 
-                layer.TopMeters >= l.BaseMeters - 200);
+                layer.BaseMeters < l.TopMeters - 80 && 
+                layer.TopMeters > l.BaseMeters + 80);
 
             if (overlapping != null)
             {
@@ -240,11 +272,21 @@ public class CloudLayerBuilder
                 overlapping.BaseFeetAgl = Math.Max(0, overlapping.BaseMeters / FEET_TO_METERS - stationElevationFeet);
                 overlapping.TopFeetAgl = Math.Max(0, overlapping.TopMeters / FEET_TO_METERS - stationElevationFeet);
                 overlapping.Density = Math.Max(overlapping.Density, layer.Density);
+                overlapping.CoveragePercent = Math.Max(overlapping.CoveragePercent, layer.CoveragePercent);
+                overlapping.Scattering = Math.Max(overlapping.Scattering, layer.Scattering);
+                overlapping.IsConvective |= layer.IsConvective;
+                if (layer.Type == CloudType.CB || (layer.Type == CloudType.TCU && overlapping.Type != CloudType.CB))
+                    overlapping.Type = layer.Type;
             }
             else
             {
                 merged.Add(layer);
             }
+        }
+
+        for (int idx = 0; idx < merged.Count; idx++)
+        {
+            merged[idx].Id = idx;
         }
 
         return merged;
@@ -288,5 +330,77 @@ public class CloudLayerBuilder
         }
 
         return result.OrderBy(l => l.BaseMeters).ToList();
+    }
+
+    /// <summary>
+    /// Parses cloud-top altitudes in feet MSL from standard aviation PIREP strings
+    /// (e.g., "OVC045-TOP110" -> 11000 ft, "TOP FL240" -> 24000 ft).
+    /// </summary>
+    public static List<double> ParsePirepCloudTopsFeetMsl(string? rawPirep)
+    {
+        var tops = new List<double>();
+        if (string.IsNullOrWhiteSpace(rawPirep))
+            return tops;
+
+        var upper = rawPirep.ToUpperInvariant();
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+            upper, @"(?:TOP\s*FL\s*(\d{3})|(?:-|/)?TOP\s*(\d{3}))\b"))
+        {
+            var code = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            if (int.TryParse(code, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int hundredsFt) && hundredsFt > 0)
+            {
+                tops.Add(hundredsFt * 100.0);
+            }
+        }
+
+        return tops;
+    }
+
+    /// <summary>
+    /// Refines layer top altitudes using PIREP reports and satellite IR cloud-top estimates
+    /// while strictly preserving METAR-anchored cloud bases (NFR-A1).
+    /// </summary>
+    public static void ApplyCloudTopRefinements(
+        List<CloudLayer>? layers,
+        IReadOnlyList<double>? pirepCloudTopsFeetMsl,
+        double? satelliteCloudTopFeetMsl,
+        double stationElevationFeet = 0)
+    {
+        if (layers == null || layers.Count == 0)
+            return;
+
+        if (pirepCloudTopsFeetMsl != null)
+        {
+            foreach (var topFtMsl in pirepCloudTopsFeetMsl)
+            {
+                if (!double.IsFinite(topFtMsl) || topFtMsl <= stationElevationFeet + 200.0)
+                    continue;
+
+                var candidate = layers
+                    .Where(l => (l.BaseMeters / FEET_TO_METERS) < topFtMsl - 200.0)
+                    .MinBy(l => Math.Abs((l.TopMeters / FEET_TO_METERS) - topFtMsl));
+
+                if (candidate != null)
+                {
+                    double refinedTopMeters = topFtMsl * FEET_TO_METERS;
+                    if (refinedTopMeters > candidate.BaseMeters + 120.0)
+                    {
+                        candidate.TopMeters = refinedTopMeters;
+                        candidate.TopFeetAgl = Math.Max(candidate.BaseFeetAgl + 400.0, topFtMsl - stationElevationFeet);
+                    }
+                }
+            }
+        }
+
+        if (satelliteCloudTopFeetMsl.HasValue && double.IsFinite(satelliteCloudTopFeetMsl.Value))
+        {
+            double satTopFt = satelliteCloudTopFeetMsl.Value;
+            var highest = layers.OrderByDescending(l => l.TopMeters).FirstOrDefault();
+            if (highest != null && satTopFt > (highest.BaseMeters / FEET_TO_METERS) + 300.0)
+            {
+                highest.TopMeters = satTopFt * FEET_TO_METERS;
+                highest.TopFeetAgl = Math.Max(highest.BaseFeetAgl + 400.0, satTopFt - stationElevationFeet);
+            }
+        }
     }
 }

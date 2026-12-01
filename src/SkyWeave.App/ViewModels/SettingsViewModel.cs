@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SkyWeave.Core.Models;
 using SkyWeave.Core.Plugins;
 using SkyWeave.Core.Services;
 using System;
@@ -47,6 +48,40 @@ public partial class SettingsViewModel : ViewModelBase
 
     [ObservableProperty]
     private bool _streamerMode;
+
+    // Wave 2 Operation Mode, Boundary Fog & Per-Category Motion Profiles
+    [ObservableProperty]
+    private string _operationMode = "LivePreset"; // "LivePreset" | "SkyWeaveDirect" | "AtmosphereOnly"
+
+    [ObservableProperty]
+    private string _operationModeDescription = SkyWeaveOperationModeInfo.GetDescription(SkyWeaveOperationMode.LivePreset);
+
+    [ObservableProperty]
+    private bool _generateBoundaryFogLayer = true;
+
+    [ObservableProperty]
+    private string _selectedMotionCategory = "GA"; // "GA" | "Airliner"
+
+    [ObservableProperty]
+    private string _motionPresetName = "Realistic"; // "Light" | "Realistic" | "Strong" | "Custom"
+
+    [ObservableProperty]
+    private double _motionOverallPercent = 100.0;
+
+    [ObservableProperty]
+    private double _motionGustsPercent = 100.0;
+
+    [ObservableProperty]
+    private double _motionUpdraftsPercent = 100.0;
+
+    [ObservableProperty]
+    private double _motionTurbulencePercent = 100.0;
+
+    [ObservableProperty]
+    private double _motionRotationPercent = 100.0;
+
+    public MotionProfileConfiguration MotionProfiles { get; private set; } = new();
+    private bool _suppressMotionSync;
 
     // Sky Anchor Corridor Options
     [ObservableProperty]
@@ -109,9 +144,9 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isBridgeInstalled;
 
-    // AtmosphereMod 0.6.1 (Boundary-Layer Haze, Fortuin-Kelder Ozone, Cloud Lighting, Fly-Through Clouds & Cloud Anchoring)
+    // AtmosphereMod 0.8.0 (Boundary-Layer Haze, Fortuin-Kelder Ozone, Cloud Lighting, Fly-Through Clouds & Cloud Anchoring)
     [ObservableProperty]
-    private string _atmosphereModStatusText = "AtmosphereMod 0.6.1 Active (METAR Haze + Ozone + Cloud Anchor)";
+    private string _atmosphereModStatusText = $"AtmosphereMod {SkyWeave.Core.SkyWeaveVersion.AtmosphereModVersion} Active (METAR Haze + Ozone + Cloud Anchor)";
 
     [ObservableProperty]
     private string _atmosphereModStatusColor = "#10B981";
@@ -152,6 +187,20 @@ public partial class SettingsViewModel : ViewModelBase
     [ObservableProperty]
     private double _atmosphereInCloudStructure = 0.1; // C34 (v0.6.1 in-cloud structure)
 
+    [ObservableProperty]
+    private string _efbLocalUrl = "http://127.0.0.1:54170";
+
+    [ObservableProperty]
+    private string _efbLanUrl = string.Empty;
+
+    [ObservableProperty]
+    private string _efbStatusText = "Starting...";
+
+    [ObservableProperty]
+    private bool _isEfbRunning;
+
+    public ObservableCollection<SourceHealthEntry> SourceHealthEntries { get; } = new();
+
     private bool _suppressAtmosphereSync;
 
     public SettingsViewModel(MainViewModel main)
@@ -159,6 +208,40 @@ public partial class SettingsViewModel : ViewModelBase
         _main = main;
         RefreshBridgeStatus();
         RefreshAtmosphereModStatus();
+    }
+
+    public void RefreshSourceHealth(IReadOnlyList<SourceHealthEntry> snapshot)
+    {
+        SourceHealthEntries.Clear();
+        foreach (var entry in snapshot)
+        {
+            SourceHealthEntries.Add(entry);
+        }
+    }
+
+    [RelayCommand]
+    private void CopyEfbUrl()
+    {
+        try
+        {
+            var url = AllowLanEfbAccess && !string.IsNullOrWhiteSpace(EfbLanUrl) ? EfbLanUrl : EfbLocalUrl;
+            System.Windows.Clipboard.SetText(url);
+            _main.AppendLog($"[EFB] Copied companion URL: {url}");
+        }
+        catch { }
+    }
+
+    [RelayCommand]
+    private void OpenEfbInBrowser()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(EfbLocalUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _main.AppendLog($"[EFB] Could not open browser: {ex.Message}");
+        }
     }
 
     [RelayCommand]
@@ -184,19 +267,20 @@ public partial class SettingsViewModel : ViewModelBase
             AtmosphereInCloudStructure = tunables.C[34];
             _suppressAtmosphereSync = false;
 
+            var ver = SkyWeave.Core.SkyWeaveVersion.AtmosphereModVersion;
             if (shaderCount > 0)
             {
-                AtmosphereModStatusText = $"Installed & Patched (v0.6.1 · {shaderCount} DXIL shaders)";
+                AtmosphereModStatusText = $"Installed & Patched (v{ver} · {shaderCount} DXIL shaders)";
                 AtmosphereModStatusColor = "#10B981";
             }
             else if (installed || hasAddon)
             {
-                AtmosphereModStatusText = "Bundled v0.6.1 Ready (CommBus + tunables.ini active)";
+                AtmosphereModStatusText = $"Bundled v{ver} Ready (CommBus + tunables.ini active)";
                 AtmosphereModStatusColor = "#38BDF8";
             }
             else
             {
-                AtmosphereModStatusText = "Not Installed — Click 'Install / Patch' to deploy v0.6.1";
+                AtmosphereModStatusText = $"Not Installed — Click 'Install / Patch' to deploy v{ver}";
                 AtmosphereModStatusColor = "#F59E0B";
             }
 
@@ -230,7 +314,7 @@ public partial class SettingsViewModel : ViewModelBase
         svc.SaveTunables(tunables);
         RefreshAtmosphereModStatus();
         _main.PushAtmosphereModSettingsToSim();
-        _main.AppendLog("[AtmosphereMod] Reset all 51 tunables (T0..T15, C0..C34) to v0.6.1 defaults.");
+        _main.AppendLog($"[AtmosphereMod] Reset all 55 tunables (T0..T16, C0..C37) to v{SkyWeave.Core.SkyWeaveVersion.AtmosphereModVersion} defaults.");
     }
 
     [RelayCommand]
@@ -341,10 +425,115 @@ public partial class SettingsViewModel : ViewModelBase
         _ = _main.RestartEfbAsync();
     }
 
-    partial void OnPressureUnitChanged(string value) => _main.SaveSettings();
-    partial void OnTemperatureUnitChanged(string value) => _main.SaveSettings();
-    partial void OnWindSpeedUnitChanged(string value) => _main.SaveSettings();
+    partial void OnPressureUnitChanged(string value)
+    {
+        _main.ReapplyDisplayUnits();
+        _main.SaveSettings();
+    }
+
+    partial void OnTemperatureUnitChanged(string value)
+    {
+        _main.ReapplyDisplayUnits();
+        _main.SaveSettings();
+    }
+
+    partial void OnWindSpeedUnitChanged(string value)
+    {
+        _main.ReapplyDisplayUnits();
+        _main.SaveSettings();
+    }
     partial void OnStreamerModeChanged(bool value) => _main.SaveSettings();
+
+    partial void OnOperationModeChanged(string value)
+    {
+        if (Enum.TryParse<SkyWeaveOperationMode>(value, ignoreCase: true, out var parsed))
+        {
+            OperationModeDescription = SkyWeaveOperationModeInfo.GetDescription(parsed);
+            _main.WeatherEngine.SetOperationMode(parsed);
+            _main.PushAtmosphereModSettingsToSim();
+            _main.SaveSettings();
+        }
+    }
+
+    [RelayCommand]
+    private void SetOperationMode(string? mode)
+    {
+        if (!string.IsNullOrWhiteSpace(mode))
+            OperationMode = mode;
+    }
+
+    partial void OnGenerateBoundaryFogLayerChanged(bool value)
+    {
+        _main.WeatherEngine.GenerateBoundaryFogLayer = value;
+        _main.SaveSettings();
+    }
+
+    public void LoadMotionProfiles(MotionProfileConfiguration? config)
+    {
+        MotionProfiles = config ?? new MotionProfileConfiguration();
+        SyncMotionSlidersFromActiveCategory();
+    }
+
+    partial void OnSelectedMotionCategoryChanged(string value) => SyncMotionSlidersFromActiveCategory();
+
+    private MotionCategorySettings GetEditableMotionCategory() =>
+        string.Equals(SelectedMotionCategory, "Airliner", StringComparison.OrdinalIgnoreCase)
+            ? MotionProfiles.AirlinerProfile
+            : MotionProfiles.GaProfile;
+
+    private void SyncMotionSlidersFromActiveCategory()
+    {
+        _suppressMotionSync = true;
+        try
+        {
+            var cat = GetEditableMotionCategory();
+            MotionPresetName = cat.Preset.ToString();
+            MotionOverallPercent = cat.OverallStrengthPercent;
+            MotionGustsPercent = cat.GustsPercent;
+            MotionUpdraftsPercent = cat.UpdraftsThermalsPercent;
+            MotionTurbulencePercent = cat.TurbulencePercent;
+            MotionRotationPercent = cat.RotationScalePercent;
+        }
+        finally
+        {
+            _suppressMotionSync = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ApplyMotionPreset(string? presetName)
+    {
+        if (!Enum.TryParse<MotionIntensityPreset>(presetName, ignoreCase: true, out var preset))
+            return;
+
+        bool isGa = !string.Equals(SelectedMotionCategory, "Airliner", StringComparison.OrdinalIgnoreCase);
+        var created = MotionCategorySettings.CreatePreset(preset, isGa);
+        if (isGa) MotionProfiles.GaProfile = created;
+        else MotionProfiles.AirlinerProfile = created;
+
+        SyncMotionSlidersFromActiveCategory();
+        _main.SaveSettings();
+    }
+
+    private void UpdateCustomMotionFromSliders()
+    {
+        if (_suppressMotionSync) return;
+        var cat = GetEditableMotionCategory();
+        cat.OverallStrengthPercent = MotionOverallPercent;
+        cat.GustsPercent = MotionGustsPercent;
+        cat.UpdraftsThermalsPercent = MotionUpdraftsPercent;
+        cat.TurbulencePercent = MotionTurbulencePercent;
+        cat.RotationScalePercent = MotionRotationPercent;
+        cat.Preset = MotionIntensityPreset.Custom;
+        MotionPresetName = "Custom";
+        _main.SaveSettings();
+    }
+
+    partial void OnMotionOverallPercentChanged(double value) => UpdateCustomMotionFromSliders();
+    partial void OnMotionGustsPercentChanged(double value) => UpdateCustomMotionFromSliders();
+    partial void OnMotionUpdraftsPercentChanged(double value) => UpdateCustomMotionFromSliders();
+    partial void OnMotionTurbulencePercentChanged(double value) => UpdateCustomMotionFromSliders();
+    partial void OnMotionRotationPercentChanged(double value) => UpdateCustomMotionFromSliders();
 
     partial void OnDepartureHoldEnabledChanged(bool value)
     {

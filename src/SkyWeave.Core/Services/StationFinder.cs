@@ -6,14 +6,58 @@ namespace SkyWeave.Core.Services;
 
 public class StationFinder
 {
+    private const double SpatialBucketDegrees = 5.0;
     private static readonly List<AirportData> _allAirports;
+    private static readonly Dictionary<string, AirportData> _byIcao;
+    private static readonly Dictionary<(int LatBucket, int LonBucket), List<AirportData>> _spatialBuckets;
 
     static StationFinder()
     {
         _allAirports = LoadEmbeddedAirports();
+        _byIcao = new Dictionary<string, AirportData>(_allAirports.Count, StringComparer.OrdinalIgnoreCase);
+        _spatialBuckets = new Dictionary<(int, int), List<AirportData>>();
+
+        foreach (var airport in _allAirports)
+        {
+            if (!string.IsNullOrWhiteSpace(airport.IcaoId))
+            {
+                _byIcao.TryAdd(airport.IcaoId.Trim(), airport);
+            }
+
+            var key = GetBucketKey(airport.Latitude, airport.Longitude);
+            if (!_spatialBuckets.TryGetValue(key, out var list))
+            {
+                list = new List<AirportData>();
+                _spatialBuckets[key] = list;
+            }
+            list.Add(airport);
+        }
+    }
+
+    private static (int LatBucket, int LonBucket) GetBucketKey(double latitude, double longitude) =>
+        ((int)Math.Floor(Math.Clamp(latitude, -90.0, 89.9999) / SpatialBucketDegrees),
+         (int)Math.Floor(NormalizeLongitude(longitude) / SpatialBucketDegrees));
+
+    private static double NormalizeLongitude(double longitude)
+    {
+        var lon = ((longitude + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+        return lon >= 180.0 ? -180.0 : lon;
     }
 
     public IReadOnlyList<AirportData> AllAirports => _allAirports;
+
+    public static string FormatAirportLabel(AirportData? airport, string? fallbackIcao = null)
+    {
+        var icao = !string.IsNullOrWhiteSpace(airport?.IcaoId)
+            ? airport!.IcaoId
+            : (fallbackIcao ?? "----");
+        if (airport != null && !string.IsNullOrWhiteSpace(airport.Name) &&
+            !string.Equals(airport.Name.Trim(), icao, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{icao} — {airport.Name.Trim()}";
+        }
+        return icao;
+    }
 
     public string FindNearestStation(double latitude, double longitude)
     {
@@ -23,8 +67,50 @@ public class StationFinder
 
     public AirportData? FindNearestAirport(double latitude, double longitude)
     {
+        var center = GetBucketKey(latitude, longitude);
         AirportData? best = null;
         var bestDist = double.MaxValue;
+        var cosLat = Math.Max(0.1, Math.Cos(ToRadians(Math.Min(85.0, Math.Abs(latitude)))));
+
+        for (int radius = 1; radius <= 6; radius++)
+        {
+            for (int dLat = -radius; dLat <= radius; dLat++)
+            {
+                for (int dLon = -radius; dLon <= radius; dLon++)
+                {
+                    if (radius > 1 && Math.Abs(dLat) < radius && Math.Abs(dLon) < radius)
+                        continue;
+
+                    var lonBucket = center.LonBucket + dLon;
+                    if (lonBucket < -36) lonBucket += 72;
+                    else if (lonBucket >= 36) lonBucket -= 72;
+
+                    if (!_spatialBuckets.TryGetValue((center.LatBucket + dLat, lonBucket), out var bucket))
+                        continue;
+
+                    foreach (var airport in bucket)
+                    {
+                        var dist = CalculateDistance(latitude, longitude, airport.Latitude, airport.Longitude);
+                        if (dist < bestDist)
+                        {
+                            bestDist = dist;
+                            best = airport;
+                        }
+                    }
+                }
+            }
+
+            if (best != null)
+            {
+                var latSteps = (int)Math.Ceiling(bestDist / (60.0 * SpatialBucketDegrees));
+                var lonSteps = Math.Min(36, (int)Math.Ceiling(bestDist / (60.0 * SpatialBucketDegrees * cosLat)));
+                if (radius >= Math.Max(latSteps, lonSteps))
+                    break;
+            }
+        }
+
+        if (best != null)
+            return best;
 
         foreach (var airport in _allAirports)
         {
@@ -42,14 +128,38 @@ public class StationFinder
     public AirportData? FindStation(string? icao)
     {
         if (string.IsNullOrWhiteSpace(icao)) return null;
-        return _allAirports.FirstOrDefault(a => string.Equals(a.IcaoId, icao.Trim(), StringComparison.OrdinalIgnoreCase));
+        return _byIcao.TryGetValue(icao.Trim(), out var match) ? match : null;
     }
 
     public List<AirportData> FindNearbyAirports(double latitude, double longitude, int maxResults = 12, double maxDistanceNm = 500)
     {
-        return _allAirports
-            .Select(a => new { Airport = a, Dist = CalculateDistance(latitude, longitude, a.Latitude, a.Longitude) })
-            .Where(x => x.Dist <= maxDistanceNm)
+        var candidates = new List<(AirportData Airport, double Dist)>();
+        var latRangeBuckets = (int)Math.Ceiling(maxDistanceNm / (60.0 * SpatialBucketDegrees)) + 1;
+        var cosLat = Math.Max(0.15, Math.Cos(ToRadians(latitude)));
+        var lonRangeBuckets = Math.Min(36, (int)Math.Ceiling(maxDistanceNm / (60.0 * SpatialBucketDegrees * cosLat)) + 1);
+        var center = GetBucketKey(latitude, longitude);
+
+        for (int dLat = -latRangeBuckets; dLat <= latRangeBuckets; dLat++)
+        {
+            for (int dLon = -lonRangeBuckets; dLon <= lonRangeBuckets; dLon++)
+            {
+                var lonBucket = center.LonBucket + dLon;
+                if (lonBucket < -36) lonBucket += 72;
+                else if (lonBucket >= 36) lonBucket -= 72;
+
+                if (!_spatialBuckets.TryGetValue((center.LatBucket + dLat, lonBucket), out var bucket))
+                    continue;
+
+                foreach (var a in bucket)
+                {
+                    var d = CalculateDistance(latitude, longitude, a.Latitude, a.Longitude);
+                    if (d <= maxDistanceNm)
+                        candidates.Add((a, d));
+                }
+            }
+        }
+
+        return candidates
             .OrderBy(x => x.Dist)
             .Take(maxResults)
             .Select(x => x.Airport)

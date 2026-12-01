@@ -32,6 +32,36 @@ public partial class FlightPlanViewModel : ViewModelBase
     private string _pilotId = string.Empty;
 
     [ObservableProperty]
+    private string _manualOriginIcao = string.Empty;
+
+    [ObservableProperty]
+    private string _manualDestinationIcao = string.Empty;
+
+    [ObservableProperty]
+    private string _manualAlternateIcao = string.Empty;
+
+    [ObservableProperty]
+    private double _manualCruiseAltitudeFt = 32000;
+
+    [ObservableProperty]
+    private string _manualIntermediateWaypoints = string.Empty;
+
+    [ObservableProperty]
+    private bool _routeAutoRefreshEnabled = true;
+
+    [ObservableProperty]
+    private int _routeRefreshIntervalMinutes = 20;
+
+    [ObservableProperty]
+    private string _routeRefreshStatusText = "Route weather auto-sync ready (every 20 min)";
+
+    [ObservableProperty]
+    private string _originWeatherPill = "DEP: ---";
+
+    [ObservableProperty]
+    private string _destinationWeatherPill = "ARR: ---";
+
+    [ObservableProperty]
     private bool _isLoading;
 
     [ObservableProperty]
@@ -92,10 +122,93 @@ public partial class FlightPlanViewModel : ViewModelBase
 
     public SimBriefPlan? CurrentPlan => _currentPlan;
 
+    private bool _suppressRouteSync;
+
     public FlightPlanViewModel(MainViewModel main, WeatherEngine weatherEngine)
     {
         _main = main;
         _weatherEngine = weatherEngine;
+        _weatherEngine.RouteWeatherRefreshed += OnEngineRouteWeatherRefreshed;
+    }
+
+    partial void OnRouteAutoRefreshEnabledChanged(bool value)
+    {
+        if (_suppressRouteSync) return;
+        _weatherEngine.SetRouteAutoRefreshEnabled(value);
+        UpdateRouteRefreshLabels(_weatherEngine.LastRouteWeatherSummary);
+        _main.SaveSettings();
+    }
+
+    partial void OnRouteRefreshIntervalMinutesChanged(int value)
+    {
+        if (_suppressRouteSync) return;
+        var clamped = Math.Clamp(value, 5, 120);
+        if (clamped != value)
+        {
+            _suppressRouteSync = true;
+            RouteRefreshIntervalMinutes = clamped;
+            _suppressRouteSync = false;
+        }
+        _weatherEngine.SetRouteRefreshIntervalMinutes(clamped);
+        UpdateRouteRefreshLabels(_weatherEngine.LastRouteWeatherSummary);
+        _main.SaveSettings();
+    }
+
+    private void OnEngineRouteWeatherRefreshed(object? sender, RouteWeatherRefreshSummary summary)
+    {
+        if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
+        {
+            Application.Current.Dispatcher.Invoke(() => OnEngineRouteWeatherRefreshed(sender, summary));
+            return;
+        }
+
+        if (_currentPlan != null &&
+            string.Equals(_currentPlan.Origin, summary.Origin, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_currentPlan.Destination, summary.Destination, StringComparison.OrdinalIgnoreCase))
+        {
+            SyncWaypointsFromPlan(_currentPlan);
+        }
+
+        UpdateRouteRefreshLabels(summary);
+        _main.AppendLog(
+            $"[RouteWx] {summary.Origin} -> {summary.Destination} updated (#{summary.RefreshCount}, {summary.WaypointsUpdated} wpts, {summary.CloudLayersFound} cloud layers, avg HW {summary.AverageHeadwindKt:+0;-0;0} kt)");
+    }
+
+    private void UpdateRouteRefreshLabels(RouteWeatherRefreshSummary? summary)
+    {
+        var mins = Math.Clamp(RouteRefreshIntervalMinutes, 5, 120);
+        if (summary != null)
+        {
+            OriginWeatherPill = summary.OriginSummary;
+            DestinationWeatherPill = summary.DestinationSummary;
+            var nextText = summary.NextRefreshUtc.HasValue && RouteAutoRefreshEnabled
+                ? $"Next sync {summary.NextRefreshUtc.Value:HH:mm}Z (every {mins}m)"
+                : "Auto-sync paused";
+            RouteRefreshStatusText = $"Synced {summary.RefreshedUtc:HH:mm}Z · {summary.CloudLayersFound} cloud layers · {nextText}";
+        }
+        else
+        {
+            RouteRefreshStatusText = RouteAutoRefreshEnabled
+                ? $"Route weather auto-sync ready (every {mins} min)"
+                : "Route auto-sync disabled";
+        }
+    }
+
+    private void SyncWaypointsFromPlan(SimBriefPlan plan)
+    {
+        Waypoints.Clear();
+        foreach (var wp in plan.Waypoints)
+        {
+            var fl = wp.AltitudeFt > 0 ? $"FL{wp.AltitudeFt / 100:000}" : CruiseAltitude;
+            Waypoints.Add(new SimBriefWaypointViewModel
+            {
+                Identifier = wp.Identifier,
+                Altitude = fl,
+                Wind = $"{wp.WindDirection:000}° / {wp.WindSpeedKt:0} kt",
+                Temperature = $"{wp.TemperatureC:+0;-0;0}°C",
+                Stage = wp.Stage.ToString()
+            });
+        }
     }
 
     public void LoadFromPlan(SimBriefPlan plan)
@@ -123,24 +236,116 @@ public partial class FlightPlanViewModel : ViewModelBase
         AiracCycle = string.IsNullOrWhiteSpace(plan.AiracCycle) ? "---" : plan.AiracCycle;
         NavigraphAirac = string.IsNullOrWhiteSpace(plan.NavigraphAirac) ? "Navigraph AIRAC" : plan.NavigraphAirac;
 
-        Waypoints.Clear();
-        foreach (var wp in plan.Waypoints)
+        SyncWaypointsFromPlan(plan);
+
+        // Prime the Sky Anchor corridor & start periodic route refresh loop without double-restarting if already set
+        if (!ReferenceEquals(_weatherEngine.AnchorManager.FlightPlan, plan))
         {
-            var fl = wp.AltitudeFt > 0 ? $"FL{wp.AltitudeFt / 100:000}" : CruiseAltitude;
-            Waypoints.Add(new SimBriefWaypointViewModel
-            {
-                Identifier = wp.Identifier,
-                Altitude = fl,
-                Wind = $"{wp.WindDirection:000}° / {wp.WindSpeedKt:0} kt",
-                Temperature = $"{wp.TemperatureC:+0;-0;0}°C",
-                Stage = wp.Stage.ToString()
-            });
+            _weatherEngine.SetFlightPlan(plan);
+        }
+        StatusMessage = $"Route active: {plan.Origin} -> {plan.Destination} ({plan.Waypoints.Count} waypoints)";
+        UpdateAnchorTelemetry();
+    }
+
+    [RelayCommand]
+    public async Task SetManualPlanAsync()
+    {
+        var originClean = ManualOriginIcao?.Trim().ToUpperInvariant() ?? string.Empty;
+        var destClean = ManualDestinationIcao?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (originClean.Length < 3 || destClean.Length < 3)
+        {
+            StatusMessage = "Enter valid From (Origin) and To (Destination) ICAO codes (e.g. HECA and HEGN).";
+            return;
         }
 
-        // Prime the Sky Anchor corridor
-        _weatherEngine.AnchorManager.SetFlightPlan(plan);
-        StatusMessage = $"OFP active: {plan.Origin} ➔ {plan.Destination} ({plan.Waypoints.Count} waypoints)";
+        try
+        {
+            IsLoading = true;
+            var mins = Math.Clamp(RouteRefreshIntervalMinutes, 5, 120);
+            _weatherEngine.SetRouteAutoRefreshEnabled(RouteAutoRefreshEnabled);
+            _weatherEngine.SetRouteRefreshIntervalMinutes(mins);
+            StatusMessage = $"Building manual route {originClean} -> {destClean} & fetching route weather...";
+
+            var req = new ManualFlightPlanRequest(
+                originClean,
+                destClean,
+                ManualCruiseAltitudeFt,
+                ManualAlternateIcao,
+                "MANUAL",
+                ManualIntermediateWaypoints);
+
+            var (ok, plan, summary, error) = await _weatherEngine.SetManualFlightPlanAsync(req);
+            if (!ok || plan == null)
+            {
+                StatusMessage = error ?? $"Could not build manual route {originClean} -> {destClean}.";
+                return;
+            }
+
+            LoadFromPlan(plan);
+            UpdateRouteRefreshLabels(summary);
+            _main.SaveSettings();
+            _main.AppendLog($"[FlightPlan] Manual route set: {plan.Origin} -> {plan.Destination} @ FL{plan.CruiseAltitudeFt / 100.0:000} (auto-update every {mins}m).");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Manual route error: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task RefreshRouteWeatherNowAsync()
+    {
+        if (_currentPlan == null)
+        {
+            StatusMessage = "Set a manual From -> To route or fetch a SimBrief OFP first.";
+            return;
+        }
+
+        try
+        {
+            IsLoading = true;
+            StatusMessage = $"Updating live weather along {_currentPlan.Origin} -> {_currentPlan.Destination}...";
+            var summary = await _weatherEngine.RefreshActiveRouteWeatherAsync();
+            if (summary != null)
+            {
+                StatusMessage = $"Route weather updated for {_currentPlan.Origin} -> {_currentPlan.Destination} ({summary.WaypointsUpdated} waypoints).";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Route weather refresh failed: {ex.Message}";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    public void ClearPlan()
+    {
+        _weatherEngine.ClearFlightPlan();
+        _currentPlan = null;
+        HasPlan = false;
+        FlightNumber = "---";
+        Origin = "----";
+        Destination = "----";
+        Alternate = "----";
+        AircraftType = "----";
+        CruiseAltitude = "---";
+        Ete = "---";
+        AiracCycle = "---";
+        RouteString = "No active flight plan route";
+        OriginWeatherPill = "DEP: ---";
+        DestinationWeatherPill = "ARR: ---";
+        Waypoints.Clear();
         UpdateAnchorTelemetry();
+        UpdateRouteRefreshLabels(null);
+        StatusMessage = "Flight plan cleared.";
     }
 
     public void UpdateAnchorTelemetry()

@@ -1,0 +1,280 @@
+<UserControl x:Class="SkyWeave.App.Views.Pages.RadarView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header & Layer Toolbar -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Style="{StaticResource PageTitleText}" Text="Weather Radar, Synoptic &amp; Collins WXR-2100 Scope" />
+                <TextBlock Style="{StaticResource PageSubtitleText}">
+                    <Run Text="RainViewer tile timestamp:" /> <Run Text="{Binding Radar.RadarTimestamp, Mode=OneWay}" Foreground="{StaticResource AccentCyanBrush}" />
+                    <Run Text=" | Active Range:" /> <Run Text="{Binding Radar.RangeText, Mode=OneWay}" />
+                </TextBlock>
+            </StackPanel>
+            <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,0" Command="{Binding Radar.SetRangeCommand}" CommandParameter="25" Content="25 NM" />
+                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,0" Command="{Binding Radar.SetRangeCommand}" CommandParameter="50" Content="50 NM" />
+                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,0" Command="{Binding Radar.SetRangeCommand}" CommandParameter="100" Content="100 NM" />
+                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,12,0" Command="{Binding Radar.SetRangeCommand}" CommandParameter="200" Content="200 NM" />
+                <CheckBox IsChecked="{Binding Radar.ShowMap}" Content="Map" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <CheckBox IsChecked="{Binding Radar.ShowSatellite}" Content="Satellite" Margin="0,0,6,0" VerticalAlignment="Center" />
+                <ComboBox Width="118" Margin="0,0,8,0" SelectedValuePath="Content" SelectedValue="{Binding Radar.SatelliteProvider}">
+                    <ComboBoxItem Content="Auto" />
+                    <ComboBoxItem Content="NASA GIBS VIIRS" />
+                    <ComboBoxItem Content="GOES-East" />
+                    <ComboBoxItem Content="GOES-West" />
+                    <ComboBoxItem Content="EUMETSAT IR" />
+                </ComboBox>
+                <CheckBox IsChecked="{Binding Radar.ShowRadar}" Content="Radar" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <CheckBox IsChecked="{Binding Radar.ShowIsobars}" Content="Isobars" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <CheckBox IsChecked="{Binding Radar.ShowWindBarbs}" Content="Barbs" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <CheckBox IsChecked="{Binding Radar.ShowStations}" Content="Airports" VerticalAlignment="Center" />
+            </WrapPanel>
+        </Grid>
+
+        <!-- Main Dual Scope Grid -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.25*" />
+                <ColumnDefinition Width="14" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Interactive Regional Radar & Synoptic Map -->
+            <Border Grid.Column="0" Style="{StaticResource GlassCard}" Padding="8">
+                <Viewbox Stretch="Uniform">
+                    <Canvas Width="768" Height="768" Background="#070B13" ClipToBounds="True">
+                        <!-- Base Map Tiles -->
+                        <ItemsControl ItemsSource="{Binding Radar.MapTiles}"
+                                      Visibility="{Binding Radar.ShowMap, Converter={StaticResource BooleanToVisibility}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas Width="768" Height="768" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                                    <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Image Source="{Binding Image}" Width="256" Height="256" Opacity="0.72" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Keyless Global Satellite Tiles -->
+                        <ItemsControl ItemsSource="{Binding Radar.SatelliteTiles}"
+                                      Visibility="{Binding Radar.ShowSatellite, Converter={StaticResource BooleanToVisibility}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas Width="768" Height="768" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                                    <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Image Source="{Binding Image}" Width="256" Height="256" Opacity="0.58" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- RainViewer NEXRAD Tiles -->
+                        <ItemsControl ItemsSource="{Binding Radar.RadarTiles}"
+                                      Opacity="{Binding Radar.RadarFade}"
+                                      Visibility="{Binding Radar.ShowRadar, Converter={StaticResource BooleanToVisibility}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas Width="768" Height="768" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                                    <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Image Source="{Binding Image}" Width="256" Height="256" Opacity="0.75" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Isobars -->
+                        <ItemsControl ItemsSource="{Binding Radar.Isobars}"
+                                      Visibility="{Binding Radar.ShowIsobars, Converter={StaticResource BooleanToVisibility}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas Width="768" Height="768" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Canvas>
+                                        <Path Data="{Binding SvgPath}" Stroke="#5538BDF8" StrokeThickness="1.3" />
+                                        <TextBlock Canvas.Left="{Binding LabelX}" Canvas.Top="{Binding LabelY}"
+                                                   Text="{Binding Label}" FontSize="10" Foreground="#94A3B8"
+                                                   FontFamily="{StaticResource FontMono}" />
+                                    </Canvas>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Wind Barbs -->
+                        <ItemsControl ItemsSource="{Binding Radar.WindBarbs}"
+                                      Visibility="{Binding Radar.ShowWindBarbs, Converter={StaticResource BooleanToVisibility}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas Width="768" Height="768" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Path Data="{Binding SvgPath}" Stroke="#F8FAFC" StrokeThickness="1.3" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Range Rings -->
+                        <Ellipse Canvas.Left="{Binding Radar.Ring25Left}" Canvas.Top="{Binding Radar.Ring25Left}"
+                                 Width="{Binding Radar.Ring25Diameter}" Height="{Binding Radar.Ring25Diameter}"
+                                 Stroke="#3338BDF8" StrokeThickness="1" StrokeDashArray="4 4" IsHitTestVisible="False" />
+                        <Ellipse Canvas.Left="{Binding Radar.Ring50Left}" Canvas.Top="{Binding Radar.Ring50Left}"
+                                 Width="{Binding Radar.Ring50Diameter}" Height="{Binding Radar.Ring50Diameter}"
+                                 Stroke="#3338BDF8" StrokeThickness="1" StrokeDashArray="4 4" IsHitTestVisible="False" />
+                        <Ellipse Canvas.Left="{Binding Radar.Ring100Left}" Canvas.Top="{Binding Radar.Ring100Left}"
+                                 Width="{Binding Radar.Ring100Diameter}" Height="{Binding Radar.Ring100Diameter}"
+                                 Stroke="#3338BDF8" StrokeThickness="1" StrokeDashArray="4 4" IsHitTestVisible="False" />
+                        <Ellipse Canvas.Left="{Binding Radar.Ring250Left}" Canvas.Top="{Binding Radar.Ring250Left}"
+                                 Width="{Binding Radar.Ring250Diameter}" Height="{Binding Radar.Ring250Diameter}"
+                                 Stroke="#4438BDF8" StrokeThickness="1" IsHitTestVisible="False" />
+
+                        <!-- Clickable Airport Markers -->
+                        <ItemsControl ItemsSource="{Binding MapStations}"
+                                      Visibility="{Binding Radar.ShowStations, Converter={StaticResource BooleanToVisibility}}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas Width="768" Height="768" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                                    <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Cursor="Hand" Padding="4,2" Background="#CC0D1322" BorderBrush="#38BDF8" BorderThickness="1"
+                                            Command="{Binding DataContext.Radar.SelectAirportCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding IcaoId}">
+                                        <TextBlock Style="{StaticResource MonoValueText}" FontSize="10" Foreground="#F8FAFC" Text="{Binding IcaoId}" />
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Aircraft Center Triangle -->
+                        <Path Canvas.Left="378" Canvas.Top="376" Data="M6,0 L12,14 L6,10 L0,14 Z" Fill="#38BDF8" />
+                    </Canvas>
+                </Viewbox>
+            </Border>
+
+            <!-- Right Panel: Collins WXR-2100 Tilt Scope & Strike Telemetry -->
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Style="{StaticResource GlassCard}" Margin="0,0,0,12">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,8">
+                                <TextBlock Style="{StaticResource SectionEyebrow}" Text="WXR-2100 AIRBORNE TILT RADAR" VerticalAlignment="Center" />
+                                <TextBlock HorizontalAlignment="Right" Style="{StaticResource MonoValueText}" FontSize="11.5" FontWeight="Bold"
+                                           Foreground="{StaticResource AccentCyanBrush}" Text="{Binding Radar.WxrMaxReturnLabel}" />
+                            </DockPanel>
+
+                            <WrapPanel Margin="0,0,0,8">
+                                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,0" Command="{Binding Radar.SetWxrModeCommand}" CommandParameter="WX" Content="WX" />
+                                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,0" Command="{Binding Radar.SetWxrModeCommand}" CommandParameter="WX+T" Content="WX+T" />
+                                <Button Style="{StaticResource SecondaryActionButton}" Command="{Binding Radar.SetWxrModeCommand}" CommandParameter="TURB" Content="TURB" />
+                            </WrapPanel>
+
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="Antenna Tilt:" /> <Run Text="{Binding Radar.WxrTiltDegrees, StringFormat={}{0:+0.0;-0.0;0.0}°}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="-15" Maximum="15" TickFrequency="0.5" Value="{Binding Radar.WxrTiltDegrees}" Margin="0,2,0,8" />
+
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="Receiver Gain:" /> <Run Text="{Binding Radar.WxrGainDb, StringFormat={}{0:+0.0;-0.0;0.0} dB}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="-12" Maximum="12" TickFrequency="1" Value="{Binding Radar.WxrGainDb}" Margin="0,2,0,8" />
+
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8"
+                                       Text="{Binding Radar.WxrTiltAdvisory}" TextWrapping="Wrap" />
+
+                            <Border Style="{StaticResource InsetTile}" Height="220">
+                                <Viewbox Stretch="Uniform">
+                                    <Canvas Width="320" Height="220" Background="#05080F" ClipToBounds="True">
+                                        <Path Data="M160,210 L40,55 A190,190 0 0,1 280,55 Z" Stroke="#26334D" StrokeThickness="1" Fill="#0A1220" />
+                                        <ItemsControl ItemsSource="{Binding Radar.WxrReturnCells}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <Canvas Width="320" Height="220" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemContainerStyle>
+                                                <Style TargetType="ContentPresenter">
+                                                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                                                    <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                                </Style>
+                                            </ItemsControl.ItemContainerStyle>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Ellipse Width="8" Height="8" Fill="{Binding FillHex}" ToolTip="{Binding Tooltip}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <Ellipse Canvas.Left="156" Canvas.Top="206" Width="8" Height="8" Fill="#38BDF8" />
+                                    </Canvas>
+                                </Viewbox>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Lightning & Storm Cells -->
+                    <Border Style="{StaticResource GlassCard}">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,8">
+                                <TextBlock Style="{StaticResource SectionEyebrow}" Text="CONVECTION &amp; BLITZORTUNG STRIKES" />
+                                <TextBlock HorizontalAlignment="Right" Style="{StaticResource MonoValueText}" FontSize="11.5"
+                                           Foreground="{StaticResource SeverityAmberBrush}" Text="{Binding WeatherDisplay.ClosestStrike}" />
+                            </DockPanel>
+                            <DataGrid Style="{StaticResource FlightDeckDataGrid}" MaxHeight="160" ItemsSource="{Binding WeatherDisplay.StormCells}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="CELL" Binding="{Binding Type}" Width="95" />
+                                    <DataGridTextColumn Header="INT" Binding="{Binding Intensity}" Width="65" />
+                                    <DataGridTextColumn Header="STRIKES / TOP" Binding="{Binding Strikes}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

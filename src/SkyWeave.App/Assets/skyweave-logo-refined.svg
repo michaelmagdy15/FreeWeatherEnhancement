@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="skyTile" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#173569" />
+      <stop offset="55%" stop-color="#0E2248" />
+      <stop offset="100%" stop-color="#081530" />
+    </linearGradient>
+    <linearGradient id="amberSun" x1="72" y1="24" x2="102" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD06B" />
+      <stop offset="100%" stop-color="#E68A1E" />
+    </linearGradient>
+    <linearGradient id="cumulusBody" x1="36" y1="42" x2="64" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="72%" stop-color="#EDF2FA" />
+      <stop offset="100%" stop-color="#CBD8EC" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#skyTile)" />
+  <rect x="4.5" y="4.5" width="119" height="119" rx="25.5" stroke="#FFFFFF" stroke-opacity="0.16" />
+  <circle cx="84" cy="44" r="17" fill="url(#amberSun)" />
+  <path d="M29 82H95C102.18 82 108 76.4 108 69.5C108 62.9 102.7 57.5 96 57.05C94.1 47.9 86.0 41 76.2 41C73.7 41 71.3 41.48 69.1 42.36C65.4 35.6 58.2 31 50 31C38.4 31 29 40.4 29 52C29 52.8 29.05 53.58 29.14 54.36C23.4 56.1 19.2 61.4 19.2 67.7C19.2 75.6 23.6 82 29 82Z" fill="url(#cumulusBody)" />
+  <line x1="30" y1="95" x2="78" y2="95" stroke="#8FB8F8" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round" />
+  <line x1="46" y1="104" x2="98" y2="104" stroke="#E6A94D" stroke-opacity="0.65" stroke-width="2.5" stroke-linecap="round" />
+</svg>

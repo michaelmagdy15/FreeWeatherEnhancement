@@ -1,0 +1,155 @@
+<UserControl x:Class="SkyWeave.App.Views.Pages.OfflineRegionsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,16">
+            <TextBlock Style="{StaticResource PageTitleText}" Text="Offline Country &amp; Region Preloader" />
+            <TextBlock Style="{StaticResource PageSubtitleText}" Margin="0,0,0,14"
+                       Text="Download complete METAR, TAF, and multi-level Winds Aloft packages before travelling so MSFS 2024 weather works with zero internet bandwidth" />
+
+            <!-- Active Status Banner -->
+            <Border Style="{StaticResource GlassCard}" BorderBrush="{StaticResource BorderAccentBrush}" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Text="ACTIVE ENGINE DATA MODE" />
+                        <TextBlock Style="{StaticResource MonoValueText}" FontSize="15" FontWeight="Bold" Margin="0,4,0,2"
+                                   Text="{Binding OfflinePreloader.ActivePackageName}" Foreground="{StaticResource AccentCyanBrush}" />
+                        <TextBlock FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"
+                                   Text="{Binding OfflinePreloader.StatusMessage}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,8,0"
+                                Command="{Binding OfflinePreloader.OpenStorageFolderCommand}" Content="Open Folder" />
+                        <Button Style="{StaticResource DangerActionButton}"
+                                Visibility="{Binding OfflinePreloader.IsOfflineMode, Converter={StaticResource BooleanToVisibility}}"
+                                Command="{Binding OfflinePreloader.DeactivateOfflineCommand}" Content="Go Back Live" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- One-Click Country & Region Presets -->
+            <Border Style="{StaticResource GlassCard}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,10" Text="ONE-CLICK COUNTRY &amp; CORRIDOR PRELOADS" />
+                    <WrapPanel>
+                        <Button Style="{StaticResource PrimaryActionButton}" Margin="0,0,10,8"
+                                Command="{Binding OfflinePreloader.DownloadEgyptPresetCommand}" Content="Download Egypt (HE* Full Pack)" />
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,10,8"
+                                Command="{Binding OfflinePreloader.ApplyRegionQuickPresetCommand}" CommandParameter="EG" Content="United Kingdom (EG*)" />
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,10,8"
+                                Command="{Binding OfflinePreloader.ApplyRegionQuickPresetCommand}" CommandParameter="ED" Content="Germany (ED*)" />
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,10,8"
+                                Command="{Binding OfflinePreloader.ApplyRegionQuickPresetCommand}" CommandParameter="KJFK" Content="US Northeast Corridor (K*)" />
+                    </WrapPanel>
+                    <ProgressBar IsIndeterminate="True" Height="4" Margin="0,8,0,0"
+                                 Visibility="{Binding OfflinePreloader.IsDownloading, Converter={StaticResource BooleanToVisibility}}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Custom Region Downloader -->
+            <Border Style="{StaticResource GlassCard}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,10" Text="CUSTOM COUNTRY / ICAO PREFIX PACK" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="Package Name" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding OfflinePreloader.PackageName, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="ICAO Prefix" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding OfflinePreloader.IcaoPrefix, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="Lat Min / Max" Margin="0,0,0,4" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Margin="0,0,4,0" Text="{Binding OfflinePreloader.MinLat}" />
+                                <TextBox Grid.Column="1" Text="{Binding OfflinePreloader.MaxLat}" />
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel Grid.Column="3" Margin="0,0,10,0">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Text="Lon Min / Max" Margin="0,0,0,4" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Margin="0,0,4,0" Text="{Binding OfflinePreloader.MinLon}" />
+                                <TextBox Grid.Column="1" Text="{Binding OfflinePreloader.MaxLon}" />
+                            </Grid>
+                        </StackPanel>
+                        <Button Grid.Column="4" VerticalAlignment="Bottom"
+                                Style="{StaticResource PrimaryActionButton}"
+                                Command="{Binding OfflinePreloader.CreateCustomPackageCommand}"
+                                Content="Preload Region" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Saved Packages List -->
+            <Border Style="{StaticResource GlassCard}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Text="SAVED OFFLINE PACKAGES" />
+                        <Button HorizontalAlignment="Right" Style="{StaticResource SecondaryActionButton}"
+                                Command="{Binding OfflinePreloader.RefreshPackagesCommand}" Content="Refresh List" />
+                    </DockPanel>
+
+                    <ItemsControl ItemsSource="{Binding OfflinePreloader.Packages}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource MetricTile}" Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" Text="{Binding Name}" />
+                                                <Border Margin="8,0,0,0" Padding="6,2" CornerRadius="4" Background="#163526"
+                                                        Visibility="{Binding IsActive, Converter={StaticResource BooleanToVisibility}}">
+                                                    <TextBlock FontSize="10" FontWeight="Bold" Foreground="{StaticResource EfisVfrBrush}" Text="ACTIVE" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Style="{StaticResource MonoValueText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0">
+                                                <Run Text="Stations:" /> <Run Text="{Binding StationCount, Mode=OneWay}" />
+                                                <Run Text=" | Winds Grid:" /> <Run Text="{Binding WindsGridCount, Mode=OneWay}" />
+                                                <Run Text=" | Prefix:" /> <Run Text="{Binding IcaoPrefix, Mode=OneWay}" />
+                                                <Run Text=" | Created:" /> <Run Text="{Binding CreatedUtc, Mode=OneWay, StringFormat={}{0:yyyy-MM-dd HH:mm}Z}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{StaticResource PrimaryActionButton}" Margin="0,0,8,0"
+                                                    Command="{Binding DataContext.OfflinePreloader.ActivatePackageCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding Id}"
+                                                    Content="Activate" />
+                                            <Button Style="{StaticResource DangerActionButton}"
+                                                    Command="{Binding DataContext.OfflinePreloader.DeletePackageCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding Id}"
+                                                    Content="Delete" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

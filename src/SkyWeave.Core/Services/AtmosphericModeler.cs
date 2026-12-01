@@ -38,7 +38,7 @@ public class AtmosphericModeler
         {
             var surfaceWind = state.WindsAloft.FirstOrDefault(w => w.IsSurfaceLayer);
             double stationElevM = surfaceWind != null
-                ? (surfaceWind.AltitudeMeters > 0 ? surfaceWind.AltitudeMeters : surfaceWind.AltitudeFeet * 0.3048)
+                ? (surfaceWind.AltitudeMeters > 0 ? surfaceWind.AltitudeMeters : surfaceWind.AltitudeFeet * WeatherUnits.FeetToMeters)
                 : 0.0;
 
             var synthMetar = new MetarData

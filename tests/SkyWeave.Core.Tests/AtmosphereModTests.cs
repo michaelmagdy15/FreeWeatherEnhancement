@@ -243,15 +243,18 @@ public class AtmosphereModTests
     }
 
     [Fact]
-    public void AtmosphereModTunables_Reflects061DefaultsAndCounts()
+    public void AtmosphereModTunables_Reflects080DefaultsAndCounts()
     {
-        Assert.Equal(16, AtmosphereModTunables.TCount);
-        Assert.Equal(35, AtmosphereModTunables.CCount);
+        Assert.Equal(17, AtmosphereModTunables.TCount);
+        Assert.Equal(38, AtmosphereModTunables.CCount);
 
         var defaults = new AtmosphereModTunables();
-        Assert.Equal(0.5, defaults.C[16], 3); // 0.6.1 default C16 reduced to 0.5
-        Assert.Equal(10.0, defaults.C[33], 3); // 0.6.1 In-cloud visibility (m)
-        Assert.Equal(0.1, defaults.C[34], 3); // 0.6.1 Structure inside clouds (0..2)
+        Assert.Equal(1.0, defaults.T[16], 3); // 0.8.0 METAR haze strength scale
+        Assert.Equal(0.5, defaults.C[16], 3); // 0.6.1+ default C16 reduced to 0.5
+        Assert.Equal(10.0, defaults.C[33], 3); // In-cloud visibility (m)
+        Assert.Equal(0.1, defaults.C[34], 3); // Structure inside clouds (0..2)
+        Assert.Equal(0.0, defaults.C[36], 3); // 0.8.0 Sun-facing cloud sides light
+        Assert.Equal(2.0, defaults.C[37], 3); // 0.8.0 Varied cloud tops
     }
 
     [Fact]
@@ -267,42 +270,57 @@ public class AtmosphereModTests
                 enabled = 1 ; inline comment
                 T0 = 1.0
                 T8 = 1.0 # full-spectrum sky
+                T16 = 1.0
                 C0 = 1.0
                 C16 = 2.0
                 C32 = 0.0
                 C33 = 10.0
                 C34 = 0.1
+                C36 = 0.0
+                C37 = 2.0
                 """);
 
             var svc = new AtmosphereModService(tempDir);
             var loaded = svc.LoadTunables();
             Assert.True(loaded.Enabled);
+            Assert.Equal(1.0, loaded.T[16], 3);
             Assert.Equal(2.0, loaded.C[16], 3);
             Assert.Equal(0.0, loaded.C[32], 3);
             Assert.Equal(10.0, loaded.C[33], 3);
             Assert.Equal(0.1, loaded.C[34], 3);
+            Assert.Equal(0.0, loaded.C[36], 3);
+            Assert.Equal(2.0, loaded.C[37], 3);
 
-            // Modify C16, C32, C33, C34 and save
+            // Modify T16, C16, C32, C33, C34, C36, C37 and save
+            loaded.T[16] = 1.35;
             loaded.C[16] = 2.75;
             loaded.C[32] = 1.0;
             loaded.C[33] = 15.0;
             loaded.C[34] = 0.45;
+            loaded.C[36] = 0.65;
+            loaded.C[37] = 1.0;
             loaded.T[14] = 345.0;
             Assert.True(svc.SaveTunables(loaded));
 
             string updatedText = File.ReadAllText(iniPath);
             Assert.Contains("# Custom header comment preserved", updatedText);
             Assert.Contains("# full-spectrum sky", updatedText);
+            Assert.Contains("T16 = 1.35", updatedText);
             Assert.Contains("C16 = 2.75", updatedText);
             Assert.Contains("C32 = 1.0", updatedText);
             Assert.Contains("C33 = 15.0", updatedText);
             Assert.Contains("C34 = 0.45", updatedText);
+            Assert.Contains("C36 = 0.65", updatedText);
+            Assert.Contains("C37 = 1.0", updatedText);
 
             var reloaded = svc.LoadTunables();
+            Assert.Equal(1.35, reloaded.T[16], 3);
             Assert.Equal(2.75, reloaded.C[16], 3);
             Assert.Equal(1.0, reloaded.C[32], 3);
             Assert.Equal(15.0, reloaded.C[33], 3);
             Assert.Equal(0.45, reloaded.C[34], 3);
+            Assert.Equal(0.65, reloaded.C[36], 3);
+            Assert.Equal(1.0, reloaded.C[37], 3);
             Assert.Equal(345.0, reloaded.T[14], 3);
 
             // Verify 0.5.1 shaders subdirectory detection

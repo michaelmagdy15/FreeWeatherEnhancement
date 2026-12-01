@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SkyWeave: Free Live Weather, Optics and Motion for MSFS 2024</title>
+  <meta name="description" content="SkyWeave is a free, MIT open-source weather engine, 6-DOF airframe physics simulator, and AtmosphereMod 0.8.0 controller for Microsoft Flight Simulator 2024." />
+  <link rel="icon" type="image/svg+xml" href="/skyweave-logo.svg" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500&family=Instrument+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./src/styles.css" />
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-nav" id="top">
+    <div class="container nav-inner">
+      <a class="wordmark" href="#top" aria-label="SkyWeave home">
+        <img class="brand-logo" src="/skyweave-logo.svg" width="34" height="34" alt="" />
+        <span>SkyWeave</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#modes">Modes</a>
+        <a href="#motion">Motion</a>
+        <a href="#sources">Sources</a>
+        <a href="#compare">Compare</a>
+        <a href="https://www.youtube.com/@FSMADNESSPILOT" target="_blank" rel="noopener">YouTube</a>
+      </nav>
+      <a class="btn nav-cta" href="https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases" target="_blank" rel="noopener">Get SkyWeave</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <canvas class="hero-sky-canvas" id="heroSkyCanvas" aria-hidden="true"></canvas>
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1>Live skies, built for everyone.</h1>
+          <p class="lead">METAR clouds, airframe motion, and optical shaders free for MSFS 2024.</p>
+          <div class="hero-actions">
+            <a class="btn btn--primary" href="https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases" target="_blank" rel="noopener">Download free</a>
+            <a class="btn" href="https://www.youtube.com/@FSMADNESSPILOT" target="_blank" rel="noopener">Watch on YouTube</a>
+          </div>
+        </div>
+
+        <div class="instrument-stage" data-slot="hero" data-kind="product" data-alt="SkyWeave comparison slider and live atmospheric level faders">
+          <div class="instrument-panel" data-keep>
+            <div class="instrument-head">
+              <span class="instrument-title" id="heroModeTitle">SkyWeave Direct</span>
+              <span class="instrument-metar num" id="heroMetarCode">EGLL 011250Z</span>
+            </div>
+
+            <div class="capture-compare">
+              <img class="compare-img compare-img--base" src="/photos/cumulus-clouds-as-seen-from-an-airplane-1920.jpg" width="1920" height="1280" alt="Default simulator haze over cumulus horizon" fetchpriority="high" />
+              <div class="compare-clip" id="heroCompareClip">
+                <img class="compare-img compare-img--top" src="/photos/cumulus-clouds-as-seen-from-an-airplane-1920.jpg" width="1920" height="1280" alt="SkyWeave Direct atmospheric extinction and crisp cloud definition" />
+              </div>
+              <div class="compare-divider" id="heroCompareDivider" aria-hidden="true"></div>
+            </div>
+
+            <div class="compare-slider-row">
+              <label for="heroCompareRange">Stock</label>
+              <input id="heroCompareRange" class="machined-range" type="range" min="10" max="90" value="56" aria-label="Slide to compare stock simulator haze with SkyWeave Direct optics" />
+              <span>SkyWeave</span>
+            </div>
+
+            <div class="fader-bank" role="group" aria-label="Sample optical and motion levels">
+              <div class="fader-col">
+                <span class="fader-val num" id="valMotion">100</span>
+                <div class="fader-track"><div class="fader-fill" id="barMotion"></div><div class="cap" id="capMotion"></div></div>
+                <span class="fader-label">Motion</span>
+              </div>
+              <div class="fader-col">
+                <span class="fader-val num" id="valHaze">3.8</span>
+                <div class="fader-track"><div class="fader-fill" id="barHaze"></div><div class="cap" id="capHaze"></div></div>
+                <span class="fader-label">Haze T3</span>
+              </div>
+              <div class="fader-col">
+                <span class="fader-val num" id="valOzone">340</span>
+                <div class="fader-track"><div class="fader-fill" id="barOzone"></div><div class="cap" id="capOzone"></div></div>
+                <span class="fader-label">Ozone DU</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--tight" id="modes">
+      <div class="container">
+        <div class="section-head">
+          <h2>Three ways to drive MSFS 2024 skies.</h2>
+          <p class="lead">Inject multi-model weather, pair MSFS Live Weather with METAR cloud anchoring, or run optics alone.</p>
+        </div>
+
+        <div class="switch-block" data-switch="modes">
+          <div class="seg" role="tablist" aria-label="Operation modes">
+            <button type="button" role="tab" aria-selected="true" aria-controls="panel-direct" id="tab-direct" data-mode="SkyWeave Direct" data-metar="EGLL 011250Z C20=1" data-motion="100" data-haze="3.8" data-ozone="340">SkyWeave Direct</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="panel-preset" id="tab-preset" tabindex="-1" data-mode="Live Preset" data-metar="KJFK 011251Z IDW-4" data-motion="115" data-haze="4.2" data-ozone="325">Live Preset</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="panel-atmo" id="tab-atmo" tabindex="-1" data-mode="Atmosphere Only" data-metar="OMDB 011300Z C20=0" data-motion="85" data-haze="5.4" data-ozone="275">Atmosphere Only</button>
+          </div>
+
+          <div class="mode-panel" role="tabpanel" id="panel-direct" aria-labelledby="tab-direct">
+            <p class="mode-summary">Keep MSFS Live Weather active while SkyWeave drives 8-station METAR cloud anchoring, storm towers, motion, and EFB telemetry.</p>
+            <dl class="spec-row">
+              <div><dt>Anchoring</dt><dd class="num">32 vertical slices</dd></div>
+              <div><dt>Platform</dt><dd>Windows 10 and 11</dd></div>
+              <div><dt>Companion</dt><dd class="num">Web EFB :54170</dd></div>
+            </dl>
+          </div>
+
+          <div class="mode-panel" role="tabpanel" id="panel-preset" aria-labelledby="tab-preset" hidden>
+            <p class="mode-summary">Fuse HRRR, ICON-EU, GFS, and ECMWF grids through 4-station inverse distance weighting and two-tier Hermite smoothing.</p>
+            <dl class="spec-row">
+              <div><dt>Lookahead</dt><dd class="num">100 NM destination lock</dd></div>
+              <div><dt>Runways</dt><dd>12h rain and dew film</dd></div>
+              <div><dt>Transitions</dt><dd>Zero cloud snapping</dd></div>
+            </dl>
+          </div>
+
+          <div class="mode-panel" role="tabpanel" id="panel-atmo" aria-labelledby="tab-atmo" hidden>
+            <p class="mode-summary">Preserve third-party weather untouched while applying AtmosphereMod 0.8.0 seasonal optics, ozone climatology, and motion.</p>
+            <dl class="spec-row">
+              <div><dt>Tunables</dt><dd class="num">55 shader dials</dd></div>
+              <div><dt>Seasonal</dt><dd>16 solar phase slots</dd></div>
+              <div><dt>Safety</dt><dd>Out-of-process bridge</dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--wide" id="motion">
+      <div class="container feature-stack">
+        <div class="sticky-pane">
+          <h2>Motion by weight and sun angle.</h2>
+          <p class="lead">Independent GA and airliner profiles with solar thermals, wake vortices, and night cloud dimming.</p>
+          <dl class="stack-list">
+            <div><dt>Wake vortices</dt><dd>Burnham-Hallock twin-core roll moments from traffic within 15 NM.</dd></div>
+            <div><dt>Daytime thermals</dt><dd>Driven by solar elevation, heating, AGL curve, and low cloud cover.</dd></div>
+            <div><dt>Night darkening</dt><dd>Reduces nocturnal deep-cloud luminance so night skies remain dark.</dd></div>
+          </dl>
+          <a class="btn" href="https://github.com/michaelmagdy15/FreeWeatherEnhancement" target="_blank" rel="noopener">Inspect source</a>
+        </div>
+
+        <div class="scroll-pane">
+          <article class="instrument-stage motion-panel" data-slot="motion" data-kind="product" data-alt="SkyWeave GA and Airliner 6-DOF airframe motion controls">
+            <div class="instrument-head" data-keep>
+              <span class="instrument-title">Airframe Motion Controls</span>
+              <div class="mini-seg" role="group" aria-label="Aircraft category">
+                <button type="button" class="mini-btn is-active" data-cat="ga" aria-pressed="true">GA</button>
+                <button type="button" class="mini-btn" data-cat="airliner" aria-pressed="false">Airliner</button>
+              </div>
+            </div>
+
+            <div class="mini-seg" role="group" aria-label="Motion preset" data-keep>
+              <button type="button" class="mini-btn" data-preset="light">Light</button>
+              <button type="button" class="mini-btn is-active" data-preset="realistic">Realistic</button>
+              <button type="button" class="mini-btn" data-preset="strong">Strong</button>
+            </div>
+
+            <div class="slider-list" data-keep>
+              <label class="slider-item"><span>Overall strength</span><input type="range" class="machined-range" min="0" max="200" value="100" data-axis="overall" /><span class="num slider-num">100%</span></label>
+              <label class="slider-item"><span>Gust sensitivity</span><input type="range" class="machined-range" min="0" max="200" value="100" data-axis="gusts" /><span class="num slider-num">100%</span></label>
+              <label class="slider-item"><span>Solar thermals</span><input type="range" class="machined-range" min="0" max="200" value="100" data-axis="thermals" /><span class="num slider-num">100%</span></label>
+              <label class="slider-item"><span>Dryden turbulence</span><input type="range" class="machined-range" min="0" max="200" value="100" data-axis="turbulence" /><span class="num slider-num">100%</span></label>
+              <label class="slider-item"><span>Axis rotation</span><input type="range" class="machined-range" min="0" max="200" value="100" data-axis="rotation" /><span class="num slider-num">100%</span></label>
+            </div>
+          </article>
+
+          <article class="visual-card" id="atmosphere">
+            <figure class="photo-frame" data-slot="atmosphere" data-alt="Valley fog and warm dusk atmospheric scattering across ridges">
+              <img src="/photos/vallee-brouillard-1920.jpg" width="1920" height="1254" alt="Sea of fog filling a valley below dark hills at sunset" loading="lazy" />
+            </figure>
+            <div class="visual-meta">
+              <div class="visual-top">
+                <h3>Sixteen seasonal lighting slots</h3>
+                <div class="mini-seg" role="group" aria-label="Time of day preview">
+                  <button type="button" class="mini-btn" data-tod="dawn">Dawn</button>
+                  <button type="button" class="mini-btn is-active" data-tod="dusk">Dusk</button>
+                  <button type="button" class="mini-btn" data-tod="night">Night</button>
+                </div>
+              </div>
+              <p class="num" id="atmoReadout">Autumn Dusk: BL Top 1.4 km, Haze 5.5x, C5 0.11</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="sources">
+      <div class="container">
+        <div class="section-head">
+          <h2>Open data streams, without keys.</h2>
+          <p class="lead">Every weather feed runs keyless with caching and offline corridor packs.</p>
+        </div>
+
+        <div class="switch-block" data-switch="sources">
+          <div class="seg" role="tablist" aria-label="Weather data sources">
+            <button type="button" role="tab" aria-selected="true" aria-controls="src-metar" id="tab-metar">Surface Metar</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="src-nwp" id="tab-nwp" tabindex="-1">Global models</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="src-hazards" id="tab-hazards" tabindex="-1">Storms and radar</button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="src-sat" id="tab-sat" tabindex="-1">Satellite</button>
+          </div>
+
+          <div class="rows-panel" role="tabpanel" id="src-metar" aria-labelledby="tab-metar">
+            <div class="data-row"><h3>Station authority</h3><p>Cloud bases, winds, and visibility lock inside 3 NM of the field.</p></div>
+            <div class="data-row"><h3>Dew and fog wetness</h3><p>Models 12-hour rain history alongside temperature-dewpoint surface damping.</p></div>
+            <div class="data-row"><h3>VATSIM and IVAO</h3><p>Prioritizes active controller ATIS QNH and wind vectors automatically.</p></div>
+          </div>
+
+          <div class="rows-panel" role="tabpanel" id="src-nwp" aria-labelledby="tab-nwp" hidden>
+            <div class="data-row"><h3>Upper-air grid</h3><p>Fifteen pressure levels fused across HRRR 3 km, ICON-EU, GFS, and ECMWF.</p></div>
+            <div class="data-row"><h3>Offline regions</h3><p>Pre-load regional weather such as Egypt HECC before departure.</p></div>
+            <div class="data-row"><h3>PIREP cloud tops</h3><p>Adjusts upper cloud tops from reports while keeping observed bases intact.</p></div>
+          </div>
+
+          <div class="rows-panel" role="tabpanel" id="src-hazards" aria-labelledby="tab-hazards" hidden>
+            <div class="data-row"><h3>NOAA NHC cyclones</h3><p>Tracks active tropical storms directly inside the EFB scope.</p></div>
+            <div class="data-row"><h3>Lightning strikes</h3><p>Models convective towers and microburst shears from Blitzortung telemetry.</p></div>
+            <div class="data-row"><h3>WXR-2100 radar</h3><p>Tiltable onboard radar scope with vertical profile sweep.</p></div>
+          </div>
+
+          <div class="rows-panel" role="tabpanel" id="src-sat" aria-labelledby="tab-sat" hidden>
+            <div class="data-row"><h3>Global imagery</h3><p>Streams NASA GIBS VIIRS, GOES-East, GOES-West, and EUMETSAT IR tiles.</p></div>
+            <div class="data-row"><h3>Map overlay only</h3><p>Displays satellite clouds on your map without overriding surface METARs.</p></div>
+            <div class="data-row"><h3>Zero accounts</h3><p>Direct public endpoints with automatic regional provider selection.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="compare">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for the community.</h2>
+          <p class="lead">Open source MIT software without paywalls.</p>
+        </div>
+
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th>SkyWeave</th>
+              <th>Payware</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="col-name">Price</td>
+              <td class="num col-free">$0 MIT</td>
+              <td class="num">$25 to $35</td>
+            </tr>
+            <tr>
+              <td class="col-name">Modes</td>
+              <td>Direct, Preset, Optics</td>
+              <td>Single pipeline</td>
+            </tr>
+            <tr>
+              <td class="col-name">Motion</td>
+              <td>GA, Airliner, Thermals</td>
+              <td>Basic noise</td>
+            </tr>
+            <tr>
+              <td class="col-name">Optics</td>
+              <td>55 dials, 16 slots</td>
+              <td>Separate add-on</td>
+            </tr>
+            <tr>
+              <td class="col-name">Avionics</td>
+              <td>Web EFB, WXR-2100</td>
+              <td>Basic companion</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section section--wide" id="launch">
+      <div class="container launch-grid">
+        <div class="launch-steps-wrap">
+          <h2>Fly in three steps.</h2>
+          <ol class="install-steps">
+            <li><h3>Install</h3><p>Windows installer included.</p></li>
+            <li><h3>Deploy</h3><p>One-click Bridge and shaders.</p></li>
+            <li><h3>Fly</h3><p>Web EFB on :54170.</p></li>
+          </ol>
+
+          <div class="faq-list">
+            <details>
+              <summary>Works with VATSIM and IVAO?</summary>
+              <p>Syncs ATIS QNH, winds, and traffic wakes.</p>
+            </details>
+            <details>
+              <summary>Out-of-process SimConnect?</summary>
+              <p>Yes, isolated from MSFS 2024 memory.</p>
+            </details>
+          </div>
+        </div>
+
+        <aside class="launch-card">
+          <h3>FS Madness Pilot</h3>
+          <p>Watch the comeback showcase live inside MSFS 2024.</p>
+          <div class="hero-actions">
+            <a class="btn" href="https://www.youtube.com/@FSMADNESSPILOT" target="_blank" rel="noopener">Open channel</a>
+            <a class="btn" href="https://github.com/michaelmagdy15/FreeWeatherEnhancement/releases" target="_blank" rel="noopener">Download</a>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-about">
+          <a class="wordmark" href="#top" aria-label="SkyWeave home">
+            <img class="brand-logo brand-logo--sm" src="/skyweave-logo.svg" width="26" height="26" alt="" />
+            <span>SkyWeave</span>
+          </a>
+          <p>MIT utility for MSFS 2024. Independent open-source release.</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Engine</h4>
+          <ul>
+            <li><a href="#modes">Modes</a></li>
+            <li><a href="#motion">Motion</a></li>
+            <li><a href="#atmosphere">Shaders</a></li>
+            <li><a href="#sources">Sources</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Community</h4>
+          <ul>
+            <li><a href="https://www.youtube.com/@FSMADNESSPILOT" target="_blank" rel="noopener">YouTube</a></li>
+            <li><a href="https://github.com/michaelmagdy15/FreeWeatherEnhancement" target="_blank" rel="noopener">GitHub</a></li>
+            <li><a href="https://mitrixo.com" target="_blank" rel="noopener">Mitrixo</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <p class="footer-credits" data-credits>
+        Photographs: <a href="https://commons.wikimedia.org/wiki/File:Cumulus_clouds_as_seen_from_an_airplane.JPG" target="_blank" rel="noopener">Jakec</a> (CC BY-SA 3.0, Wikimedia Commons), <a href="https://commons.wikimedia.org/wiki/File:Vallee-brouillard.jpg" target="_blank" rel="noopener">Thomas Bresson</a> (CC BY 3.0, Wikimedia Commons)
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="./src/main.ts"></script>
+  <script>
+    window.hallmarkSlots = (m) => {
+      for (const [k, v] of Object.entries(m)) {
+        const s = document.querySelector(`[data-slot="${k}"]`);
+        if (!s) continue;
+        const im = new Image();
+        im.src = typeof v === 'string' ? v : v.src;
+        im.alt = (typeof v === 'object' && v.alt) || s.dataset.alt || '';
+        s.querySelectorAll(':scope > img').forEach((o) => o.remove());
+        s.prepend(im);
+      }
+    };
+    document.querySelectorAll('[data-slot] img').forEach((i) => {
+      if (i.complete && !i.naturalWidth) i.remove();
+      else i.addEventListener('error', () => i.remove(), { once: true });
+    });
+  </script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 
 **Product:** SkyWeave — Free, open-source real-weather injection engine for Microsoft Flight Simulator 2024
 **License:** MIT — free forever, no account, no license server, no API keys
-**Version:** v0.10.0 (integrated AtmosphereMod 0.5.1 all-in-one weather, atmosphere & cloud optics suite)
+**Version:** v1.0.0 (Flight Deck Glass 2.0 modular architecture, parallel meteorological fusion, integrated AtmosphereMod 0.8.0 Studio, Offline Regional Preloader & CoherentGT In-Sim Bridge)
 **Companions:** [PLAN.md](PLAN.md) (architecture & strategy) · [GAPS.md](GAPS.md) (live gap tracker) · [EVIDENCE_BASELINE.md](EVIDENCE_BASELINE.md) (ground-truth audit) · [SKYWEAVE_52_WEEK_ROADMAP.md](SKYWEAVE_52_WEEK_ROADMAP.md) · [agents.md](agents.md) (AI agent operating manual)
 
 ---
@@ -34,7 +34,7 @@ SkyWeave is the **best free weather engine enhancement for MSFS 2024** — a cre
 
 ## 3. Current State (do not regress)
 
-Built and green as of 2026-09-22: full pipeline (multi-model fetch → METAR fusion → cloud/wind/icing/turbulence/storm/wake modeling → WPR XML → SimConnect CommBus injection via in-sim bridge + WPR fallback → 3-min smoothed blending), glassmorphic WPF dashboard with Windows 11 Mica, settings persistence, 217 passing automated offline tests (194 Core + 10 Api in .NET; 13 in JS bridge), 0 build warnings, 0 build errors, Inno Setup installer script. Ground-truth evidence matrix recorded in [EVIDENCE_BASELINE.md](EVIDENCE_BASELINE.md); ongoing work prioritized in [GAPS.md](GAPS.md) and [SKYWEAVE_52_WEEK_ROADMAP.md](SKYWEAVE_52_WEEK_ROADMAP.md).
+Built and green as of 2026-11-29 (v1.0.0): modular Flight Deck Glass 2.0 WPF desktop application (DI bootstrap, single-instance Mutex, 9 modular pages, live Source Health diagnostics, Collins WXR-2100 airborne tilt radar, AtmosphereMod v0.8.0 Studio, Offline Country/Region Preloader, Manual From → To Route Builder with 20-min corridor auto-refresh, Weather Studio with ERA5 & 6 famous storms + Sandbox), parallelized multi-model Core pipeline with O(1) spatial airport index, multi-layer cloud generation up to 24 layers, additive 6-DOF airframe turbulence, thread-safe SimBridge (`_simConnectCallLock`), modular `SkyWeave.Api` endpoints & harmonized Web EFB, CoherentGT 2.0 in-sim MSFS toolbar bridge, and **452 passing automated offline tests** (`359` Core + `78` Api in .NET; `15` in JS bridge), **0 build warnings, 0 build errors**, Inno Setup installer script. Ground-truth evidence matrix recorded in [EVIDENCE_BASELINE.md](EVIDENCE_BASELINE.md); ongoing work tracked in [GAPS.md](GAPS.md).
 
 ---
 

@@ -87,6 +87,17 @@ public static class RunwayWetnessCalculator
             retainedWaterMm = Math.Max(retainedWaterMm, 1.2);
         }
 
+        // Dew / fog surface moisture film replenishment when air is near saturation without active rain
+        var spread = Math.Max(0.0, temperatureCelsius - dewpointCelsius);
+        var hasFogOrMist = raw.Contains("FG", StringComparison.Ordinal) || raw.Contains("BR", StringComparison.Ordinal);
+        bool dewOrFogDampening = activePrecipitationRateMmHr <= 0.01 && temperatureCelsius > 0.0 && (spread <= 2.0 || hasFogOrMist);
+        bool isDewOrFogOnly = dewOrFogDampening && past12hTotalMm <= 0.05 && retainedWaterMm < 0.05;
+        if (dewOrFogDampening)
+        {
+            double dewFloorMm = hasFogOrMist ? 0.28 : (spread <= 1.0 ? 0.22 : 0.16);
+            retainedWaterMm = Math.Max(retainedWaterMm, dewFloorMm);
+        }
+
         var wetnessRatio = Math.Clamp(retainedWaterMm / 2.5, 0.0, 1.0);
         var dryingHours = retainedWaterMm > 0.02
             ? Math.Round(Math.Clamp(retainedWaterMm / Math.Max(0.08, currentEvapMmHr), 0.1, 12.0), 1)
@@ -143,7 +154,9 @@ public static class RunwayWetnessCalculator
             ? $"Runway Dry (RCAM 6) • 12h Precip: {past12hTotalMm:F1} mm"
             : activePrecipitationRateMmHr > 0.05
                 ? $"{label} • Active {activePrecipitationRateMmHr:F1} mm/h (12h: {past12hTotalMm:F1} mm, Evap: {currentEvapMmHr:F2} mm/h)"
-                : $"{label} • Residual 12h Rain ({past12hTotalMm:F1} mm) • Est. Dry in {dryingHours:F1}h (Evap {currentEvapMmHr:F2} mm/h)";
+                : isDewOrFogOnly
+                    ? $"{label} • Dew/Fog Surface Moisture (Spread {spread:F1}°C)"
+                    : $"{label} • Residual 12h Rain ({past12hTotalMm:F1} mm) • Est. Dry in {dryingHours:F1}h (Evap {currentEvapMmHr:F2} mm/h)";
 
         return new RunwaySurfaceReport
         {

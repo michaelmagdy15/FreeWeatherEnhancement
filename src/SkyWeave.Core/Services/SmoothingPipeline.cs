@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using SkyWeave.Core.Models;
 
 namespace SkyWeave.Core.Services;
@@ -6,7 +7,8 @@ public class SmoothingPipeline
 {
     private WeatherState? _current;
     private WeatherState? _target;
-    private DateTime _transitionStart;
+    private long _transitionStartTimestamp;
+    private bool _snapped;
     private TimeSpan _transitionDuration = TimeSpan.FromMinutes(3);
     private readonly object _lock = new();
 
@@ -49,7 +51,7 @@ public class SmoothingPipeline
             lock (_lock)
             {
                 if (_target == null) return false;
-                var elapsed = DateTime.UtcNow - _transitionStart;
+                var elapsed = _snapped ? _transitionDuration : Stopwatch.GetElapsedTime(_transitionStartTimestamp);
                 if (elapsed < _transitionDuration) return true;
 
                 var current = GetCurrentState();
@@ -76,7 +78,8 @@ public class SmoothingPipeline
 
             _current = GetCurrentState();
             _target = CloneState(target);
-            _transitionStart = DateTime.UtcNow;
+            _transitionStartTimestamp = Stopwatch.GetTimestamp();
+            _snapped = false;
         }
     }
 
@@ -87,7 +90,7 @@ public class SmoothingPipeline
             if (_current == null || _target == null)
                 return _current ?? new WeatherState();
 
-            var elapsed = DateTime.UtcNow - _transitionStart;
+            var elapsed = _snapped ? _transitionDuration : Stopwatch.GetElapsedTime(_transitionStartTimestamp);
             var t = Math.Min(1.0, elapsed.TotalSeconds / Math.Max(0.001, _transitionDuration.TotalSeconds));
             t = SmoothStep(t);
 
@@ -113,7 +116,8 @@ public class SmoothingPipeline
         {
             _current = CloneState(state);
             _target = CloneState(state);
-            _transitionStart = DateTime.UtcNow - _transitionDuration;
+            _transitionStartTimestamp = Stopwatch.GetTimestamp();
+            _snapped = true;
         }
     }
 
@@ -199,7 +203,9 @@ public class SmoothingPipeline
             GustDirectionDegrees = NullableLerpAngle(from.GustDirectionDegrees, to.GustDirectionDegrees, t),
             HumidityPercent = Lerp(from.HumidityPercent, to.HumidityPercent, t),
             FreezingLevelFeet = Lerp(from.FreezingLevelFeet, to.FreezingLevelFeet, t),
-            CeilingFeet = Lerp(from.CeilingFeet, to.CeilingFeet, t),
+            CeilingFeet = (from.CeilingFeet >= 50000 || to.CeilingFeet >= 50000)
+                ? (t >= 0.5 ? to.CeilingFeet : from.CeilingFeet)
+                : Lerp(from.CeilingFeet, to.CeilingFeet, t),
             PrecipitationRate = Lerp(from.PrecipitationRate, to.PrecipitationRate, t),
             IcingIndex = Lerp(from.IcingIndex, to.IcingIndex, t),
             TurbulenceIndex = Lerp(from.TurbulenceIndex, to.TurbulenceIndex, t),
@@ -224,7 +230,9 @@ public class SmoothingPipeline
             Past12HourRainfallMm = to.Past12HourRainfallMm,
             EstimatedDryingTimeHours = Lerp(from.EstimatedDryingTimeHours, to.EstimatedDryingTimeHours, t),
             RunwaySurfaceSummary = !string.IsNullOrWhiteSpace(to.RunwaySurfaceSummary) ? to.RunwaySurfaceSummary : from.RunwaySurfaceSummary,
-            Atmosphere = (to.Atmosphere ?? from.Atmosphere)?.Clone()
+            Atmosphere = (to.Atmosphere ?? from.Atmosphere)?.Clone(),
+            ActiveCyclones = to.ActiveCyclones.Count > 0 ? new List<TropicalCyclone>(to.ActiveCyclones) : new List<TropicalCyclone>(from.ActiveCyclones),
+            DestinationWeatherSummary = !string.IsNullOrWhiteSpace(to.DestinationWeatherSummary) ? to.DestinationWeatherSummary : from.DestinationWeatherSummary
         };
 
         return result;
@@ -247,7 +255,7 @@ public class SmoothingPipeline
                 clone.Density = Lerp(0.0, layer.Density, t);
                 clone.CoveragePercent = Lerp(0.0, layer.CoveragePercent, t);
                 return clone;
-            }).Where(c => c.Density > 0.01 || c.CoveragePercent > 0.5).ToList();
+            }).Where(c => c.Density > 0.01 || c.CoveragePercent > 0.005).ToList();
         }
 
         if (toLayers == null || toLayers.Count == 0)
@@ -259,7 +267,7 @@ public class SmoothingPipeline
                 clone.Density = Lerp(layer.Density, 0.0, t);
                 clone.CoveragePercent = Lerp(layer.CoveragePercent, 0.0, t);
                 return clone;
-            }).Where(c => c.Density > 0.01 || c.CoveragePercent > 0.5).ToList();
+            }).Where(c => c.Density > 0.01 || c.CoveragePercent > 0.005).ToList();
         }
 
         if (t >= 0.999)
@@ -466,7 +474,9 @@ public class SmoothingPipeline
             Past12HourRainfallMm = state.Past12HourRainfallMm,
             EstimatedDryingTimeHours = state.EstimatedDryingTimeHours,
             RunwaySurfaceSummary = state.RunwaySurfaceSummary,
-            Atmosphere = state.Atmosphere?.Clone()
+            Atmosphere = state.Atmosphere?.Clone(),
+            ActiveCyclones = new List<TropicalCyclone>(state.ActiveCyclones),
+            DestinationWeatherSummary = state.DestinationWeatherSummary
         };
     }
 }

@@ -94,6 +94,10 @@ public struct AircraftTelemetryData
     public double HeadingDegreesTrue;
     public double TrueAirspeedKnots;
     public double SimulationRate;
+    public double RotationVelocityBodyXRadPerSec;
+    public double RotationVelocityBodyYRadPerSec;
+    public double RotationVelocityBodyZRadPerSec;
+    public double VelocityBodyYFeetPerSec;
 
     public readonly bool IsOnGround => SimOnGround > 0.5;
 }
@@ -334,7 +338,10 @@ public class SimConnectManager : IDisposable
         try
         {
             LogMessage?.Invoke(this, $"WeatherSetModeTheme(\"{presetName}\")");
-            simConnect.WeatherSetModeTheme(presetName);
+            lock (_simConnectCallLock)
+            {
+                simConnect.WeatherSetModeTheme(presetName);
+            }
             return true;
         }
         catch (Exception ex)
@@ -461,13 +468,16 @@ public class SimConnectManager : IDisposable
 
         try
         {
-            simConnect.RequestDataOnSimObject(
-                REQUESTS.WeatherReadback,
-                DEFINITIONS.WeatherReadback,
-                SimConnect.SIMCONNECT_OBJECT_ID_USER,
-                SIMCONNECT_PERIOD.ONCE,
-                SIMCONNECT_DATA_REQUEST_FLAG.DEFAULT,
-                0, 0, 0);
+            lock (_simConnectCallLock)
+            {
+                simConnect.RequestDataOnSimObject(
+                    REQUESTS.WeatherReadback,
+                    DEFINITIONS.WeatherReadback,
+                    SimConnect.SIMCONNECT_OBJECT_ID_USER,
+                    SIMCONNECT_PERIOD.ONCE,
+                    SIMCONNECT_DATA_REQUEST_FLAG.DEFAULT,
+                    0, 0, 0);
+            }
             return true;
         }
         catch (Exception ex)
@@ -489,11 +499,14 @@ public class SimConnectManager : IDisposable
 
         try
         {
-            simConnect.RequestDataOnSimObjectType(
-                REQUESTS.Traffic,
-                DEFINITIONS.Traffic,
-                radiusMeters,
-                SIMCONNECT_SIMOBJECT_TYPE.AIRCRAFT);
+            lock (_simConnectCallLock)
+            {
+                simConnect.RequestDataOnSimObjectType(
+                    REQUESTS.Traffic,
+                    DEFINITIONS.Traffic,
+                    radiusMeters,
+                    SIMCONNECT_SIMOBJECT_TYPE.AIRCRAFT);
+            }
             return true;
         }
         catch (Exception ex)
@@ -514,13 +527,16 @@ public class SimConnectManager : IDisposable
 
         try
         {
-            simConnect.RequestDataOnSimObject(
-                REQUESTS.AircraftTelemetry,
-                DEFINITIONS.AircraftTelemetry,
-                SimConnect.SIMCONNECT_OBJECT_ID_USER,
-                SIMCONNECT_PERIOD.ONCE,
-                SIMCONNECT_DATA_REQUEST_FLAG.DEFAULT,
-                0, 0, 0);
+            lock (_simConnectCallLock)
+            {
+                simConnect.RequestDataOnSimObject(
+                    REQUESTS.AircraftTelemetry,
+                    DEFINITIONS.AircraftTelemetry,
+                    SimConnect.SIMCONNECT_OBJECT_ID_USER,
+                    SIMCONNECT_PERIOD.ONCE,
+                    SIMCONNECT_DATA_REQUEST_FLAG.DEFAULT,
+                    0, 0, 0);
+            }
             return true;
         }
         catch (Exception ex)
@@ -541,11 +557,14 @@ public class SimConnectManager : IDisposable
 
         try
         {
-            simConnect.SetDataOnSimObject(
-                DEFINITIONS.AirframePerturbation,
-                SimConnect.SIMCONNECT_OBJECT_ID_USER,
-                SIMCONNECT_DATA_SET_FLAG.DEFAULT,
-                perturbation);
+            lock (_simConnectCallLock)
+            {
+                simConnect.SetDataOnSimObject(
+                    DEFINITIONS.AirframePerturbation,
+                    SimConnect.SIMCONNECT_OBJECT_ID_USER,
+                    SIMCONNECT_DATA_SET_FLAG.DEFAULT,
+                    perturbation);
+            }
             return true;
         }
         catch (Exception ex)
@@ -586,9 +605,12 @@ public class SimConnectManager : IDisposable
 
             try
             {
-                simConnect.ReceiveMessage();
+                lock (_simConnectCallLock)
+                {
+                    simConnect.ReceiveMessage();
+                }
 
-                if (_isConnected && DateTime.UtcNow - _lastTrafficScanTime >= TrafficScanInterval)
+                if (IsConnected && DateTime.UtcNow - _lastTrafficScanTime >= TrafficScanInterval)
                 {
                     _lastTrafficScanTime = DateTime.UtcNow;
                     RequestTrafficUpdate();
@@ -645,6 +667,10 @@ public class SimConnectManager : IDisposable
         simConnect.AddToDataDefinition(DEFINITIONS.AircraftTelemetry, "Plane Heading Degrees True", "degrees", SIMCONNECT_DATATYPE.FLOAT64, 0.0f, SimConnect.SIMCONNECT_UNUSED);
         simConnect.AddToDataDefinition(DEFINITIONS.AircraftTelemetry, "Airspeed True", "knots", SIMCONNECT_DATATYPE.FLOAT64, 0.0f, SimConnect.SIMCONNECT_UNUSED);
         simConnect.AddToDataDefinition(DEFINITIONS.AircraftTelemetry, "SIMULATION RATE", "number", SIMCONNECT_DATATYPE.FLOAT64, 0.0f, SimConnect.SIMCONNECT_UNUSED);
+        simConnect.AddToDataDefinition(DEFINITIONS.AircraftTelemetry, "ROTATION VELOCITY BODY X", "radians per second", SIMCONNECT_DATATYPE.FLOAT64, 0.0f, SimConnect.SIMCONNECT_UNUSED);
+        simConnect.AddToDataDefinition(DEFINITIONS.AircraftTelemetry, "ROTATION VELOCITY BODY Y", "radians per second", SIMCONNECT_DATATYPE.FLOAT64, 0.0f, SimConnect.SIMCONNECT_UNUSED);
+        simConnect.AddToDataDefinition(DEFINITIONS.AircraftTelemetry, "ROTATION VELOCITY BODY Z", "radians per second", SIMCONNECT_DATATYPE.FLOAT64, 0.0f, SimConnect.SIMCONNECT_UNUSED);
+        simConnect.AddToDataDefinition(DEFINITIONS.AircraftTelemetry, "VELOCITY BODY Y", "feet per second", SIMCONNECT_DATATYPE.FLOAT64, 0.0f, SimConnect.SIMCONNECT_UNUSED);
         simConnect.RegisterDataDefineStruct<AircraftTelemetryData>(DEFINITIONS.AircraftTelemetry);
 
         // 6-DOF Airframe perturbation (writable body rates & vertical velocity)

@@ -137,4 +137,85 @@ public class AirframeProfileAndCloudTurbulenceTests
         Assert.Equal(TurbulenceIntensity.Severe, layer.Intensity);
         Assert.Equal(TurbulenceType.Thermal, layer.Type);
     }
+
+    [Fact]
+    public void TryBuildAdditiveVelocityCommand_AddsPerturbationOntoLiveAircraftRates()
+    {
+        var perturbation = new AirframePerturbation(
+            PitchRateRadPerSec: 0.01,
+            YawRateRadPerSec: -0.005,
+            RollRateRadPerSec: 0.02,
+            VerticalVelocityFps: -1.5,
+            IsWindshearWarning: false,
+            IsWakeVortexActive: false,
+            ActiveEffectSummary: "Dryden Spectral CAT");
+
+        bool applied = AirframePhysicsCalculator.TryBuildAdditiveVelocityCommand(
+            perturbation,
+            aglFeet: 3500,
+            trueAirspeedKnots: 185,
+            isOnGround: false,
+            currentPitchRateRadPerSec: 0.04,
+            currentYawRateRadPerSec: 0.02,
+            currentRollRateRadPerSec: -0.05,
+            currentVelocityBodyYFps: 12.0,
+            out var targetPitch,
+            out var targetYaw,
+            out var targetRoll,
+            out var targetVert);
+
+        Assert.True(applied);
+        Assert.Equal(0.05, targetPitch, 5);
+        Assert.Equal(0.015, targetYaw, 5);
+        Assert.Equal(-0.03, targetRoll, 5);
+        Assert.Equal(10.5, targetVert, 5);
+    }
+
+    [Fact]
+    public void TryBuildAdditiveVelocityCommand_RespectsEnvelopeGuards()
+    {
+        var catPerturbation = new AirframePerturbation(0.02, 0.01, 0.03, -2.0, false, false, "CAT");
+        var shearPerturbation = new AirframePerturbation(-0.04, 0.0, 0.02, -8.0, true, false, "WINDSHEAR");
+
+        // Suppress on ground, low airspeed (<40 kt), or CAT below 200 ft AGL
+        Assert.False(AirframePhysicsCalculator.TryBuildAdditiveVelocityCommand(catPerturbation, 500, 120, true, 0, 0, 0, 0, out _, out _, out _, out _));
+        Assert.False(AirframePhysicsCalculator.TryBuildAdditiveVelocityCommand(catPerturbation, 500, 35, false, 0, 0, 0, 0, out _, out _, out _, out _));
+        Assert.False(AirframePhysicsCalculator.TryBuildAdditiveVelocityCommand(catPerturbation, 150, 80, false, 0, 0, 0, 0, out _, out _, out _, out _));
+
+        // Windshear/wake still apply above 50 ft AGL with >= 40 kt TAS, suppressed below 50 ft AGL
+        Assert.False(AirframePhysicsCalculator.TryBuildAdditiveVelocityCommand(shearPerturbation, 30, 80, false, 0, 0, 0, 0, out _, out _, out _, out _));
+        Assert.True(AirframePhysicsCalculator.TryBuildAdditiveVelocityCommand(shearPerturbation, 100, 80, false, 0, 0, 0, -5.0, out _, out _, out _, out var shearVert));
+        Assert.Equal(-13.0, shearVert, 5);
+    }
+
+    [Fact]
+    public void DrydenTurbulence_SingleStepProducesSmoothBoundedBumps()
+    {
+        var physics = new AirframePhysicsCalculator();
+        var step = physics.CalculateStep(
+            TurbulentState(), 30.1, 31.4, 3000, 0, 3000, false, null,
+            intensityScale: 1.0, profile: AirframeProfile.Auto, randomSample: 0.9);
+
+        Assert.InRange(Math.Abs(step.RollRateRadPerSec), 0.0, 0.06);
+        Assert.InRange(Math.Abs(step.PitchRateRadPerSec), 0.0, 0.03);
+        Assert.InRange(Math.Abs(step.VerticalVelocityFps), 0.0, 3.0);
+    }
+
+    [Fact]
+    public void HazardAggregator_AndPipeline_EliminatePhantomSurfaceTurbulenceFromRemoteWakeLayers()
+    {
+        var aggregator = new HazardAggregator();
+        var wakeLayers = new List<TurbulenceLayer>
+        {
+            new() { BaseFeet = 1500, TopFeet = 3500, Intensity = TurbulenceIntensity.Moderate, Type = TurbulenceType.Wake }
+        };
+
+        // At 500 ft MSL (1,000 ft below layer base), upper wake layer must not bleed moderate turbulence to the runway
+        double surfaceIdx = aggregator.CalculateTurbulenceIndex(wakeLayers, new(), 500);
+        Assert.True(surfaceIdx <= 0.05);
+
+        // And inside ±600 ft proximity (e.g., 1,000 ft MSL), it still activates
+        double nearLayerIdx = aggregator.CalculateTurbulenceIndex(wakeLayers, new(), 1000);
+        Assert.Equal(0.45, nearLayerIdx, 3);
+    }
 }

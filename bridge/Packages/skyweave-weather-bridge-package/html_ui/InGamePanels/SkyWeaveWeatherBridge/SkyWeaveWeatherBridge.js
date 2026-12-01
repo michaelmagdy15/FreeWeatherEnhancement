@@ -69,14 +69,17 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
         try {
             const data = typeof rawMessage === "string" ? JSON.parse(rawMessage) : rawMessage;
             const service = data && data.service ? String(data.service) : "";
+            const key = service.trim().toLowerCase();
             const lvarMap = {
-                "Deicing": "L:FSDT_GSX_DEICING_REQUEST",
-                "Boarding": "L:FSDT_GSX_BOARDING_REQUEST",
-                "Catering": "L:FSDT_GSX_CATERING_REQUEST",
-                "Refueling": "L:FSDT_GSX_REFUELING_REQUEST",
-                "Pushback": "L:FSDT_GSX_PUSHBACK_REQUEST"
+                "deicing": "L:FSDT_GSX_DEICING_REQUEST",
+                "deice": "L:FSDT_GSX_DEICING_REQUEST",
+                "boarding": "L:FSDT_GSX_BOARDING_REQUEST",
+                "catering": "L:FSDT_GSX_CATERING_REQUEST",
+                "refueling": "L:FSDT_GSX_REFUELING_REQUEST",
+                "refuel": "L:FSDT_GSX_REFUELING_REQUEST",
+                "pushback": "L:FSDT_GSX_PUSHBACK_REQUEST"
             };
-            const lvar = lvarMap[service];
+            const lvar = lvarMap[key];
             if (lvar) {
                 SimVar.SetSimVarValue(lvar, "Number", 1);
                 this.addLog("event", "GSX request triggered: " + service);
@@ -225,19 +228,35 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
         if (this.pollInterval) clearInterval(this.pollInterval);
         this.lastCommBusTime = 0;
         this.lastHttpSeq = -1;
+        this.apiPort = this.apiPort || 54170;
+        const candidatePorts = [54170, 54171, 54172];
+        let portIdx = 0;
 
         const checkWorker = () => {
+            const probePort = this.apiPort || candidatePorts[portIdx % candidatePorts.length];
             try {
                 const wxhr = new XMLHttpRequest();
-                wxhr.open("GET", "http://127.0.0.1:54170/api/v1/weather/status?_=" + Date.now(), true);
+                wxhr.open("GET", "http://127.0.0.1:" + probePort + "/api/v1/weather/status?_=" + Date.now(), true);
                 wxhr.timeout = 1500;
                 wxhr.onload = () => {
                     if (wxhr.status === 200) {
+                        this.apiPort = probePort;
                         try {
                             const st = JSON.parse(wxhr.responseText);
                             this.externalWorkerActive = Boolean(st && typeof st.workerAgeMs === "number" && st.workerAgeMs < 10000);
+                            if (st && typeof st.isFrozen === "boolean") {
+                                this.isFrozen = st.isFrozen;
+                                this.syncFreezeUi();
+                            }
                         } catch (e) {}
+                    } else {
+                        portIdx = (portIdx + 1) % candidatePorts.length;
+                        this.apiPort = candidatePorts[portIdx];
                     }
+                };
+                wxhr.onerror = () => {
+                    portIdx = (portIdx + 1) % candidatePorts.length;
+                    this.apiPort = candidatePorts[portIdx];
                 };
                 wxhr.send();
             } catch (e) {}
@@ -251,12 +270,16 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
 
             try {
                 const xhr = new XMLHttpRequest();
-                xhr.open("GET", "http://127.0.0.1:54170/api/snapshot?_=" + Date.now(), true);
+                xhr.open("GET", "http://127.0.0.1:" + (this.apiPort || 54170) + "/api/snapshot?_=" + Date.now(), true);
                 xhr.timeout = 2000;
                 xhr.onload = () => {
                     if (xhr.status === 200) {
                         try {
                             const snap = JSON.parse(xhr.responseText);
+                            if (typeof snap.isFrozen === "boolean") {
+                                this.isFrozen = snap.isFrozen;
+                                this.syncFreezeUi();
+                            }
                             if (snap && snap.state && snap.sequenceNumber !== this.lastHttpSeq && snap.isInjecting !== false) {
                                 this.lastHttpSeq = snap.sequenceNumber;
                                 this.applyWeatherPayload(snap.state, "HTTP-Poll #" + snap.sequenceNumber);
@@ -270,6 +293,33 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
 
         setTimeout(poll, 1200);
         this.pollInterval = setInterval(poll, 2500);
+    }
+
+    syncFreezeUi() {
+        const btn = this.querySelector("#btn-freeze-panel");
+        if (!btn) return;
+        btn.className = "hud-btn btn-freeze" + (this.isFrozen ? " active" : "");
+        const lbl = btn.querySelector(".freeze-lbl");
+        if (lbl) lbl.textContent = this.isFrozen ? "FROZEN" : "FREEZE";
+    }
+
+    toggleFreeze() {
+        try {
+            const xhr = new XMLHttpRequest();
+            xhr.open("POST", "http://127.0.0.1:" + (this.apiPort || 54170) + "/api/weather/freeze", true);
+            xhr.setRequestHeader("Content-Type", "application/json");
+            xhr.timeout = 2000;
+            xhr.onload = () => {
+                if (xhr.status === 200) {
+                    try {
+                        const res = JSON.parse(xhr.responseText);
+                        this.isFrozen = Boolean(res && res.isFrozen);
+                        this.syncFreezeUi();
+                    } catch (e) {}
+                }
+            };
+            xhr.send("{}");
+        } catch (e) {}
     }
 
     startGsxPolling() {
@@ -307,7 +357,7 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
                 });
 
                 const xhr = new XMLHttpRequest();
-                xhr.open("POST", "http://127.0.0.1:54170/api/gsx/telemetry", true);
+                xhr.open("POST", "http://127.0.0.1:" + (this.apiPort || 54170) + "/api/gsx/telemetry", true);
                 xhr.setRequestHeader("Content-Type", "application/json");
                 xhr.timeout = 2000;
                 xhr.send(payload);
@@ -350,7 +400,7 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
             const qnhHpa = state.altimeterHpa ? state.altimeterHpa.toFixed(1) : "---";
             const qnhInHg = state.altimeterHpa ? (state.altimeterHpa * 0.029529983).toFixed(2) : "--.--";
             const temp = state.temperatureCelsius != null ? state.temperatureCelsius.toFixed(1) : "--";
-            this.addLog("event", "Apply (" + sourceTag + ") [" + station + "] - QNH " + qnhInHg + " inHg (" + qnhHpa + " hPa), " + temp + "°C");
+            this.addLog("event", "Apply (" + sourceTag + ") [" + station + "] - QNH " + qnhInHg + " inHg (" + qnhHpa + " hPa), " + temp + " degC");
         }
 
         const targetPreset = this.createWeatherPreset(state);
@@ -619,10 +669,16 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
         const bootstrap = document.getElementById("skyweave-bootstrap-status");
         if (bootstrap) bootstrap.style.display = "none";
 
+        const deg = '<span class="deg-mark"></span>';
+        const svgPopout = '<svg class="svg-icon" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="5" width="9" height="9" rx="1.5"/><path d="M7 2h7v7M14 2L8 8"/></svg>';
+        const svgExpand = '<svg class="svg-icon" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 2h5v5M14 2L8 8M7 14H2V9M2 14l6-6"/></svg>';
+        const svgHud = '<svg class="svg-icon" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h10"/></svg>';
+        const svgFreeze = '<svg class="svg-icon" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1v14M1 8h14M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>';
+
         if (this.isMinimized) {
             const s = this.weatherState;
             const station = s ? (s.stationId || "LOCAL") : "STANDBY";
-            const tempC = s && s.temperatureCelsius != null ? s.temperatureCelsius.toFixed(1) + "&deg;C" : "--&deg;C";
+            const tempC = s && s.temperatureCelsius != null ? s.temperatureCelsius.toFixed(1) + deg + "C" : "--" + deg + "C";
             const windDir = s && s.windDirectionDegrees != null ? Math.round(s.windDirectionDegrees) : 0;
             const windSpd = s && s.windSpeedKnots != null ? Math.round(s.windSpeedKnots) : 0;
             const windGust = s && s.windGustKnots ? (" G" + Math.round(s.windGustKnots)) : "";
@@ -643,12 +699,12 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
                     <div class="mini-hud-center">
                         <span class="hud-station">${station}</span>
                         <span class="hud-val highlight">${tempC}</span>
-                        <span class="hud-val">${dirStr}&deg;/${windSpd}kt${windGust}</span>
+                        <span class="hud-val">${dirStr}${deg}/${windSpd}kt${windGust}</span>
                         <span class="hud-val">QNH ${qnhInHg} <span class="hud-sub">(${qnhHpa})</span></span>
                         <span class="flight-cat-badge ${cat}">${cat.toUpperCase()}</span>
                     </div>
                     <div class="mini-hud-right">
-                        <button class="hud-btn btn-expand" id="btn-expand-panel" title="Expand Full Avionics">&nearr; EXPAND</button>
+                        <button class="hud-btn btn-expand" id="btn-expand-panel" title="Expand Full Avionics">${svgExpand}EXPAND</button>
                     </div>
                 </div>
             `;
@@ -666,22 +722,27 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
             return;
         }
 
+        const ws = this.weatherState;
+        const modeInfo = this.resolveModeBadge(ws);
+
         this.className = "expanded-mode";
         this.innerHTML = `
             <div class="bridge-header">
                 <div class="brand-section">
                     <div class="brand-logo">W</div>
                     <span class="brand-title">SkyWeave</span>
-                    <span class="brand-badge">SimBridge v0.10.0</span>
+                    <span class="brand-badge">SimBridge v1.0.0</span>
                 </div>
                 <div class="header-right">
                     <span class="zulu-clock">--:--:--Z</span>
+                    <span class="mode-badge ${modeInfo.cls}" id="bridge-mode-badge">${modeInfo.label}</span>
                     <div class="status-badge ${this.currentStatusType || (this.weatherState ? 'injected' : 'ready')}">
                         <span class="status-dot"></span>
                         <span class="status-text">${this.currentStatusText || (this.weatherState ? 'INJECTED' : 'READY')}</span>
                     </div>
-                    <button class="hud-btn btn-popout" id="btn-popout-hint" title="Tip: Press Right-Alt + Click anywhere on this window to pop it out to a movable desktop window!">&#x29c9; POPOUT</button>
-                    <button class="hud-btn btn-minimize" id="btn-minimize-panel" title="Minimize to Floating Background HUD">&mdash; HUD</button>
+                    <button class="hud-btn btn-freeze ${this.isFrozen ? 'active' : ''}" id="btn-freeze-panel" title="Freeze / Lock current weather state">${svgFreeze}<span class="freeze-lbl">${this.isFrozen ? 'FROZEN' : 'FREEZE'}</span></button>
+                    <button class="hud-btn btn-popout" id="btn-popout-hint" title="Tip: Press Right-Alt + Click anywhere on this window to pop it out to a movable desktop window!">${svgPopout}POPOUT</button>
+                    <button class="hud-btn btn-minimize" id="btn-minimize-panel" title="Minimize to Floating Background HUD">${svgHud}HUD</button>
                 </div>
             </div>
 
@@ -716,19 +777,37 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
             };
         }
 
+        const freezeBtn = this.querySelector("#btn-freeze-panel");
+        if (freezeBtn) {
+            freezeBtn.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.toggleFreeze();
+            };
+        }
+
         const popoutBtn = this.querySelector("#btn-popout-hint");
         if (popoutBtn) {
             popoutBtn.onclick = (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 popoutBtn.textContent = "Hold R-Alt + Click";
-                setTimeout(() => { popoutBtn.innerHTML = "&#x29c9; POPOUT"; }, 3000);
+                setTimeout(() => { popoutBtn.innerHTML = svgPopout + "POPOUT"; }, 3000);
             };
         }
 
         this.setupTabEvents();
         this.attachTabEvents();
         this.renderStationBar();
+    }
+
+    resolveModeBadge(s) {
+        if (!s) return { label: "LIVE", cls: "" };
+        if (s.isSandbox) return { label: "SANDBOX", cls: "sandbox" };
+        if (s.isHistorical) return { label: "HISTORICAL", cls: "hist" };
+        const src = String(s.sourceModelName || "");
+        if (src.indexOf("[OFFLINE") !== -1) return { label: "OFFLINE", cls: "offline" };
+        return { label: "LIVE", cls: "" };
     }
 
     setupDraggable() {
@@ -827,11 +906,13 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
         const icaoEl = this.querySelector(".station-icao");
         const detailsEl = this.querySelector(".station-details");
         const catEl = this.querySelector(".flight-cat-badge");
+        const modeEl = this.querySelector("#bridge-mode-badge");
+        const deg = '<span class="deg-mark"></span>';
 
         if (icaoEl) icaoEl.textContent = this.weatherState.stationId || "LOCAL";
         if (detailsEl) {
-            const lat = this.weatherState.latitude != null ? this.weatherState.latitude.toFixed(2) + "&deg;" : "";
-            const lon = this.weatherState.longitude != null ? this.weatherState.longitude.toFixed(2) + "&deg;" : "";
+            const lat = this.weatherState.latitude != null ? this.weatherState.latitude.toFixed(2) + deg : "";
+            const lon = this.weatherState.longitude != null ? this.weatherState.longitude.toFixed(2) + deg : "";
             const rawModel = this.weatherState.sourceModelName || "Multi-Model";
             const model = String(rawModel).split(/<img/i)[0];
             this.weatherState.sourceModelName = model;
@@ -841,6 +922,11 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
             const cat = (this.weatherState.flightCategory || "VFR").toLowerCase();
             catEl.className = "flight-cat-badge " + cat;
             catEl.textContent = cat.toUpperCase();
+        }
+        if (modeEl) {
+            const modeInfo = this.resolveModeBadge(this.weatherState);
+            modeEl.className = "mode-badge " + modeInfo.cls;
+            modeEl.textContent = modeInfo.label;
         }
     }
 
@@ -888,17 +974,18 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
         const dataAge = Number.isFinite(s.dataAgeMinutes) ? Math.max(0, Math.round(s.dataAgeMinutes)) + " min" : "---";
         const sourceModel = String(s.sourceModelName || "Multi-model").split(/<img/i)[0];
         const bridgeState = this.currentStatusText || "READY";
+        const deg = '<span class="deg-mark"></span>';
 
         return `
             <div class="hero-weather-card">
                 <div class="hero-temp-section">
-                    <span class="hero-temp-large">${tempC}&deg;C</span>
-                    <span class="hero-temp-sub">${tempF}&deg;F</span>
+                    <span class="hero-temp-large">${tempC}${deg}C</span>
+                    <span class="hero-temp-sub">${tempF}${deg}F</span>
                 </div>
                 <div class="hero-metrics-row">
                     <div class="hero-metric-item">
                         <span class="hero-metric-label">Dewpoint</span>
-                        <span class="hero-metric-val">${dewpC}&deg;C</span>
+                        <span class="hero-metric-val">${dewpC}${deg}C</span>
                     </div>
                     <div class="hero-metric-item">
                         <span class="hero-metric-label">Humidity</span>
@@ -932,10 +1019,10 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
                         <span class="metric-label">Surface Wind</span>
                         <span class="metric-badge">${windSpd > 20 ? 'HIGH' : 'NORMAL'}</span>
                     </div>
-                    <div class="metric-value-large">${dirStr}&deg; / ${windSpd} kt <span style="font-size:13px; color:var(--amber);">${windGust}</span></div>
+                    <div class="metric-value-large">${dirStr}${deg} / ${windSpd} kt <span style="font-size:13px; color:var(--amber);">${windGust}</span></div>
                     <div class="wind-visual-gauge">
                         <div class="compass-pointer" style="transform: rotate(${windDir}deg);"></div>
-                        <span class="compass-label">HEADING ${dirStr}&deg;</span>
+                        <span class="compass-label">HEADING ${dirStr}${deg}</span>
                     </div>
                 </div>
 
@@ -964,7 +1051,7 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
                         <span class="metric-label">Freezing Level</span>
                     </div>
                     <div class="metric-value">${freezeLvl}</div>
-                    <div class="metric-sub">0&deg;C Isotherm Altitude</div>
+                    <div class="metric-sub">0<span class="deg-mark"></span>C Isotherm Altitude</div>
                 </div>
                 <div class="metric-card">
                     <div class="metric-card-header">
@@ -1041,13 +1128,13 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
                 const spd = Math.round(w.speedKnots || 0);
                 const dirStr = (dir < 100 ? (dir < 10 ? '00' : '0') : '') + dir;
                 const pct = Math.min(100, Math.max(0, Math.round((spd / 120) * 100)));
-                const tempC = w.temperatureCelsius != null ? ((w.temperatureCelsius > 0 ? '+' : '') + Math.round(w.temperatureCelsius) + '&deg;C') : '---';
+                const tempC = w.temperatureCelsius != null ? ((w.temperatureCelsius > 0 ? '+' : '') + Math.round(w.temperatureCelsius) + '<span class="deg-mark"></span>C') : '---';
                 const gust = w.gustSpeedKnots ? (Math.round(w.gustSpeedKnots) + ' kt') : '---';
 
                 windsHtml += `
                     <tr>
                         <td style="font-weight:600; color:#fff;">${altLabel}</td>
-                        <td><strong>${dirStr}&deg;</strong></td>
+                        <td><strong>${dirStr}<span class="deg-mark"></span></strong></td>
                         <td>${spd} <span style="font-size:9px; color:var(--text-muted);">kt</span></td>
                         <td>
                             <div class="progress-bar-bg" style="width:65px;">
@@ -1146,7 +1233,7 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
                 const top = Math.round(il.topFeet || 0).toLocaleString() + ' ft';
                 const sev = typeof il.severity === 'string' ? il.severity : (il.severity === 1 ? 'Light' : il.severity === 2 ? 'Moderate' : il.severity >= 3 ? 'Severe' : 'Trace');
                 const type = typeof il.icingType === 'string' ? il.icingType : (il.icingType === 0 ? 'Clear' : il.icingType === 1 ? 'Rime' : 'Mixed');
-                const temp = il.temperatureCelsius != null ? Math.round(il.temperatureCelsius) + '&deg;C' : '---';
+                const temp = il.temperatureCelsius != null ? Math.round(il.temperatureCelsius) + '<span class="deg-mark"></span>C' : '---';
                 icingLayersHtml += `<tr><td>${base} &ndash; ${top}</td><td style="color:${sev === 'Severe' ? 'var(--red)' : sev === 'Moderate' ? 'var(--amber)' : 'var(--cyan)'}; font-weight:700;">${sev}</td><td>${type}</td><td>${temp}</td></tr>`;
             }
             icingLayersHtml += '</tbody></table>';
@@ -1231,7 +1318,7 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
 
                 <div class="hazard-card safe">
                     <div class="hazard-header">
-                        <span class="hazard-title">Freezing Level (0&deg;C)</span>
+                        <span class="hazard-title">Freezing Level (0<span class="deg-mark"></span>C)</span>
                         <span class="hazard-badge" style="color:var(--cyan); background:rgba(0,210,211,0.15);">${s.freezingLevelFeet ? Math.round(s.freezingLevelFeet).toLocaleString() + ' ft' : '---'}</span>
                     </div>
                     <div class="hazard-meter-container">
@@ -1304,7 +1391,7 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
         const tafDirStr = (tafDir < 100 ? (tafDir < 10 ? '00' : '0') : '') + tafDir;
         const tafSpd = Math.round(taf.windSpeedKnots || 0);
         const tafGust = taf.windGustKnots ? (' G' + Math.round(taf.windGustKnots) + 'kt') : '';
-        const tafWindStr = taf.windSpeedKnots != null ? (tafDirStr + '&deg; / ' + tafSpd + ' kt' + tafGust) : '---';
+        const tafWindStr = taf.windSpeedKnots != null ? (tafDirStr + '<span class="deg-mark"></span> / ' + tafSpd + ' kt' + tafGust) : '---';
 
         let tafVisStr = '---';
         if (taf.visibilityMeters != null) {
@@ -1324,7 +1411,7 @@ class SkyWeaveWeatherBridgeElement extends HTMLElement {
         }
 
         const tempStr = (taf.maxTemperatureCelsius != null || taf.minTemperatureCelsius != null)
-            ? `High ${taf.maxTemperatureCelsius != null ? Math.round(taf.maxTemperatureCelsius) + '&deg;C' : '--'} / Low ${taf.minTemperatureCelsius != null ? Math.round(taf.minTemperatureCelsius) + '&deg;C' : '--'}`
+            ? `High ${taf.maxTemperatureCelsius != null ? Math.round(taf.maxTemperatureCelsius) + '<span class="deg-mark"></span>C' : '--'} / Low ${taf.minTemperatureCelsius != null ? Math.round(taf.minTemperatureCelsius) + '<span class="deg-mark"></span>C' : '--'}`
             : '';
 
         return `

@@ -55,6 +55,7 @@ public class SmoothingPipelineTests
         _pipeline.SetTarget(from);
         _pipeline.SetTarget(to);
         _pipeline.TransitionDuration = TimeSpan.FromMinutes(10);
+        System.Threading.Thread.Sleep(25);
 
         var result = _pipeline.GetCurrentState();
         Assert.True(result.TemperatureCelsius > 10.0);
@@ -96,6 +97,7 @@ public class SmoothingPipelineTests
         _pipeline.SetTarget(from);
         _pipeline.SetTarget(to);
         _pipeline.TransitionDuration = TimeSpan.FromMinutes(10);
+        System.Threading.Thread.Sleep(25);
 
         var result = _pipeline.GetCurrentState();
         Assert.True(result.TemperatureCelsius > 0.0);
@@ -148,6 +150,7 @@ public class SmoothingPipelineTests
         _pipeline.SetTarget(from);
         _pipeline.SetTarget(to);
         _pipeline.TransitionDuration = TimeSpan.FromMinutes(10);
+        System.Threading.Thread.Sleep(25);
 
         var result = _pipeline.GetCurrentState();
         Assert.Equal(to.RawMetar, result.RawMetar);
@@ -162,6 +165,7 @@ public class SmoothingPipelineTests
         _pipeline.SetTarget(from);
         _pipeline.SetTarget(to);
         _pipeline.TransitionDuration = TimeSpan.FromMinutes(10);
+        System.Threading.Thread.Sleep(25);
 
         var result = _pipeline.GetCurrentState();
         // At t≈0, should be close to 350 (from state)
@@ -206,6 +210,7 @@ public class SmoothingPipelineTests
         _pipeline.SetTarget(from);
         _pipeline.SetTarget(to);
         _pipeline.TransitionDuration = TimeSpan.FromMinutes(10);
+        System.Threading.Thread.Sleep(25);
 
         var result = _pipeline.GetCurrentState();
         

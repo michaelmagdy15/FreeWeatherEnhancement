@@ -1,0 +1,308 @@
+<UserControl x:Class="SkyWeave.App.Views.Pages.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,16">
+            <TextBlock Style="{StaticResource PageTitleText}" Text="Platform Settings, Diagnostics &amp; Integrations" />
+            <TextBlock Style="{StaticResource PageSubtitleText}" Margin="0,0,0,14"
+                       Text="Live weather provider telemetry, units, physics scaling, Community Bridge installer, Web EFB LAN host, Charts credentials, and plugins" />
+
+            <!-- Live Source Health Diagnostics -->
+            <Border Style="{StaticResource GlassCard}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,8" Text="REAL-TIME WEATHER SOURCE HEALTH DIAGNOSTICS" />
+                    <DataGrid Style="{StaticResource FlightDeckDataGrid}" MaxHeight="200" ItemsSource="{Binding Settings.SourceHealthEntries}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="PROVIDER" Binding="{Binding SourceName}" Width="170" />
+                            <DataGridTemplateColumn Header="STATUS" Width="105">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse Width="8" Height="8" Margin="0,0,6,0"
+                                                     Fill="{Binding State, Converter={StaticResource HealthStatusToBrush}}" />
+                                            <TextBlock Text="{Binding State}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="LATENCY" Binding="{Binding LatencyMs, StringFormat={}{0} ms}" Width="85" />
+                            <DataGridTextColumn Header="FAILURES" Binding="{Binding ConsecutiveFailures}" Width="80" />
+                            <DataGridTextColumn Header="LAST ERROR" Binding="{Binding LastError}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+
+            <!-- Units & Physics Grid -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource GlassCard}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,10" Text="PILOT PREFERENCES &amp; UNITS" />
+                        <CheckBox IsChecked="{Binding Settings.AutoConnect}" Content="Auto-Connect to MSFS 2024 on Startup" Margin="0,0,0,8" />
+                        <CheckBox IsChecked="{Binding Settings.AutoLoadSimBriefAtLaunch}" Content="Auto-Load SimBrief OFP on Startup" Margin="0,0,0,8" />
+                        <CheckBox IsChecked="{Binding Settings.StreamerMode}" Content="Streamer HUD Safe Mode (Hide Host Details)" Margin="0,0,0,12" />
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Temperature Unit" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ComboBox Grid.Column="1" SelectedValuePath="Content" SelectedValue="{Binding Settings.TemperatureUnit}">
+                                <ComboBoxItem Content="C" />
+                                <ComboBoxItem Content="F" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Pressure Unit" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ComboBox Grid.Column="1" SelectedValuePath="Content" SelectedValue="{Binding Settings.PressureUnit}">
+                                <ComboBoxItem Content="inHg" />
+                                <ComboBoxItem Content="hPa" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Wind Speed Unit" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ComboBox Grid.Column="1" SelectedValuePath="Content" SelectedValue="{Binding Settings.WindSpeedUnit}">
+                                <ComboBoxItem Content="kt" />
+                                <ComboBoxItem Content="m/s" />
+                                <ComboBoxItem Content="km/h" />
+                            </ComboBox>
+                        </Grid>
+
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,6,0,8" Text="SKY ANCHOR &amp; ONLINE ATC NETWORKS" />
+                        <CheckBox IsChecked="{Binding Settings.DepartureHoldEnabled}" Content="Departure Runway Weather Hold" Margin="0,0,0,5" />
+                        <CheckBox IsChecked="{Binding Settings.ArrivalHoldEnabled}" Content="Arrival Corridor Lock (150 NM)" Margin="0,0,0,5" />
+                        <CheckBox IsChecked="{Binding Settings.AutoFreezeOnApproach}" Content="Auto-Freeze Inside Short Final" Margin="0,0,0,5" />
+                        <CheckBox IsChecked="{Binding Settings.AutoMatchOnlineAtcWeather}" Content="Match VATSIM / IVAO / SayIntentions ATC" Margin="0,0,0,5" />
+                        <CheckBox IsChecked="{Binding Settings.PreferOnlineAtisQnh}" Content="Prefer Live VATSIM ATIS QNH" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource GlassCard}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,10" Text="INJECTION PHYSICS &amp; SMOOTHING" />
+
+                        <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                            <Run Text="Turbulence Scaling:" /> <Run Text="{Binding Injection.TurbulenceIntensityPercent, StringFormat={}{0:F0}%}" Foreground="{StaticResource AccentCyanBrush}" />
+                        </TextBlock>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Injection.TurbulenceIntensityPercent}" Margin="0,2,0,10" />
+
+                        <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                            <Run Text="Wake Vortex Scaling:" /> <Run Text="{Binding Injection.WakeTurbulencePercent, StringFormat={}{0:F0}%}" Foreground="{StaticResource AccentCyanBrush}" />
+                        </TextBlock>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Injection.WakeTurbulencePercent}" Margin="0,2,0,10" />
+
+                        <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                            <Run Text="Gust Enhancement:" /> <Run Text="{Binding Injection.GustEnhancementPercent, StringFormat={}{0:F0}%}" Foreground="{StaticResource AccentCyanBrush}" />
+                        </TextBlock>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Injection.GustEnhancementPercent}" Margin="0,2,0,10" />
+
+                        <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                            <Run Text="Smoothing Duration:" /> <Run Text="{Binding Injection.SmoothingDurationMinutes, StringFormat={}{0:F0} min}" Foreground="{StaticResource AccentCyanBrush}" />
+                        </TextBlock>
+                        <Slider Minimum="1" Maximum="10" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Injection.SmoothingDurationMinutes}" Margin="0,2,0,10" />
+
+                        <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                            <Run Text="Injection Cadence:" /> <Run Text="{Binding Injection.InjectionIntervalSeconds, StringFormat={}{0:F0} s}" Foreground="{StaticResource AccentCyanBrush}" />
+                        </TextBlock>
+                        <Slider Minimum="2" Maximum="30" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Injection.InjectionIntervalSeconds}" Margin="0,2,0,10" />
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Airframe Profile" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ComboBox Grid.Column="1" SelectedValuePath="Content" SelectedValue="{Binding Injection.AirframeProfile}">
+                                <ComboBoxItem Content="Auto" />
+                                <ComboBoxItem Content="GA" />
+                                <ComboBoxItem Content="Airliner" />
+                            </ComboBox>
+                        </Grid>
+
+                        <CheckBox IsChecked="{Binding Settings.GenerateBoundaryFogLayer}" Content="Generate Boundary Fog Layer from Spread" Margin="0,10,0,10" />
+
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,4,0,6" Text="OPERATION MODE (3 WAYS TO FLY)" />
+                        <WrapPanel Margin="0,0,0,6">
+                            <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="SkyWeaveDirect" Content="SkyWeave Direct" />
+                            <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="LivePreset" Content="Live Preset" />
+                            <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,0,6" Command="{Binding Settings.SetOperationModeCommand}" CommandParameter="AtmosphereOnly" Content="Atmosphere Only" />
+                        </WrapPanel>
+                        <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10">
+                            <Run Text="Active:" FontWeight="SemiBold" Foreground="{StaticResource AccentCyanBrush}" />
+                            <Run Text="{Binding Settings.OperationMode, Mode=OneWay}" Foreground="{StaticResource AccentCyanBrush}" />
+                            <Run Text="—" />
+                            <Run Text="{Binding Settings.OperationModeDescription, Mode=OneWay}" />
+                        </TextBlock>
+
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,4,0,6" Text="GA / AIRLINER 6-DOF MOTION PRESETS" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox SelectedValuePath="Content" SelectedValue="{Binding Settings.SelectedMotionCategory}">
+                                <ComboBoxItem Content="GA" />
+                                <ComboBoxItem Content="Airliner" />
+                            </ComboBox>
+                            <WrapPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,4,0" Padding="8,3" Command="{Binding Settings.ApplyMotionPresetCommand}" CommandParameter="Light" Content="Light" />
+                                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,4,0" Padding="8,3" Command="{Binding Settings.ApplyMotionPresetCommand}" CommandParameter="Realistic" Content="Realistic" />
+                                <Button Style="{StaticResource SecondaryActionButton}" Padding="8,3" Command="{Binding Settings.ApplyMotionPresetCommand}" CommandParameter="Strong" Content="Strong" />
+                            </WrapPanel>
+                        </Grid>
+                        <TextBlock FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4">
+                            <Run Text="Preset:" /> <Run Text="{Binding Settings.MotionPresetName, Mode=OneWay}" Foreground="{StaticResource AccentCyanBrush}" />
+                            <Run Text="| Overall" /> <Run Text="{Binding Settings.MotionOverallPercent, StringFormat={}{0:F0}%}" />
+                            <Run Text="| Gusts" /> <Run Text="{Binding Settings.MotionGustsPercent, StringFormat={}{0:F0}%}" />
+                            <Run Text="| Thermals" /> <Run Text="{Binding Settings.MotionUpdraftsPercent, StringFormat={}{0:F0}%}" />
+                        </TextBlock>
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionOverallPercent}" ToolTip="Overall Motion Strength (%)" Margin="0,0,0,4" />
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionGustsPercent}" ToolTip="Gust Sensitivity (%)" Margin="0,0,0,4" />
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionUpdraftsPercent}" ToolTip="Thermal &amp; Convective Updrafts (%)" Margin="0,0,0,4" />
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionTurbulencePercent}" ToolTip="Dryden Spectral Turbulence (%)" Margin="0,0,0,4" />
+                        <Slider Minimum="0" Maximum="200" Value="{Binding Settings.MotionRotationPercent}" ToolTip="Pitch/Roll/Yaw Rotation Scale (%)" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Community Bridge + Web EFB Host -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource GlassCard}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,8" Text="MSFS 2024 COMMUNITY IN-SIM TOOLBAR BRIDGE" />
+                        <TextBlock FontSize="13" FontWeight="SemiBold" Text="{Binding Settings.BridgeStatusText}" Margin="0,0,0,4" />
+                        <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"
+                                   Text="{Binding Settings.CommunityPathText}" Margin="0,0,0,10" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource PrimaryActionButton}" Margin="0,0,8,0"
+                                    Command="{Binding Settings.DeployBridgeCommand}" Content="Install / Update Bridge" />
+                            <Button Style="{StaticResource SecondaryActionButton}"
+                                    Command="{Binding Settings.RefreshBridgeStatusCommand}" Content="Rescan Community" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource GlassCard}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,8" Text="WEB EFB TABLET SERVER &amp; STREAMER OVERLAY" />
+                        <TextBlock Style="{StaticResource MonoValueText}" FontSize="12.5" Foreground="{StaticResource AccentCyanBrush}"
+                                   Text="{Binding Settings.EfbStatusText}" Margin="0,0,0,4" />
+                        <TextBlock Style="{StaticResource MonoValueText}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"
+                                   Text="{Binding Settings.EfbLocalUrl}" Margin="0,0,0,8" />
+                        <CheckBox IsChecked="{Binding Settings.AllowLanEfbAccess}" Content="Expose Companion Server to LAN Devices (iPad / Tablet)" Margin="0,0,0,10" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource PrimaryActionButton}" Margin="0,0,8,0"
+                                    Command="{Binding Settings.OpenEfbInBrowserCommand}" Content="Open EFB in Browser" />
+                            <Button Style="{StaticResource SecondaryActionButton}"
+                                    Command="{Binding Settings.CopyEfbUrlCommand}" Content="Copy URL" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Charts Credentials & Plugins -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource GlassCard}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,8" Text="CHARTS PROVIDER &amp; AIRMATE CREDENTIALS" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Provider" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ComboBox Grid.Column="1" SelectedValuePath="Content" SelectedValue="{Binding Settings.ChartProvider}">
+                                <ComboBoxItem Content="Airmate" />
+                                <ComboBoxItem Content="Navigraph" />
+                                <ComboBoxItem Content="ChartFox" />
+                            </ComboBox>
+                        </Grid>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Airmate Username" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBox Grid.Column="1" Text="{Binding Settings.AirmateUsername, UpdateSourceTrigger=PropertyChanged}" />
+                        </Grid>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Airmate Password" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <ui:PasswordBox x:Name="AirmatePasswordBox" Grid.Column="1"
+                                            PasswordChanged="OnAirmatePasswordChanged" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,8,0"
+                                    Command="{Binding Settings.VerifyAirmateCommand}" Content="Save Credentials" />
+                            <Button Style="{StaticResource SecondaryActionButton}"
+                                    Command="{Binding Settings.RegisterAirmateCommand}" Content="Free Airmate Sign-Up" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource GlassCard}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Style="{StaticResource SectionEyebrow}" Text="WEATHER PLUGINS &amp; EXTENSIONS" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,6,0"
+                                        Command="{Binding Settings.RescanPluginsCommand}" Content="Rescan" />
+                                <Button Style="{StaticResource SecondaryActionButton}"
+                                        Command="{Binding Settings.OpenPluginsFolderCommand}" Content="Folder" />
+                            </StackPanel>
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding Settings.InstalledPlugins}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource MetricTile}" Margin="0,0,0,6" Padding="10,7">
+                                        <DockPanel>
+                                            <CheckBox DockPanel.Dock="Right" IsChecked="{Binding IsEnabled}"
+                                                      Checked="OnPluginToggleChanged" Unchecked="OnPluginToggleChanged" />
+                                            <StackPanel>
+                                                <TextBlock FontSize="12.5" FontWeight="SemiBold" Text="{Binding PluginName}" />
+                                                <TextBlock FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Text="{Binding Description}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

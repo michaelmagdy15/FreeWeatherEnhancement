@@ -119,4 +119,52 @@ public class CloudLayerBuilderTests
         // Aircraft enclosing layer must be preserved
         Assert.Contains(prioritized, l => l.BaseMeters == 7600);
     }
+
+    [Fact]
+    public void BuildCloudLayers_MultipleMetarAndUpperAirDecks_PreservesAllDistinctLayers()
+    {
+        var metar = new MetarData
+        {
+            StationId = "HECA",
+            RawText = "HECA 291200Z 14006KT 9999 FEW020 SCT035 BKN055 23/09 Q1013",
+            Clouds = new List<MetarCloud>
+            {
+                new() { Coverage = "FEW", BaseFeet = 2000, Type = "FEW" },
+                new() { Coverage = "SCT", BaseFeet = 3500, Type = "SCT" },
+                new() { Coverage = "BKN", BaseFeet = 5500, Type = "BKN" }
+            }
+        };
+
+        var windsAloft = new WindsAloftData
+        {
+            PressureLevels = new List<PressureLevelData>
+            {
+                new() { PressureHpa = 700, AltitudeMeters = 3100, AltitudeFeet = 3100 / WeatherUnits.FeetToMeters, CloudCoverPercent = 40, RelativeHumidity = 65 },
+                new() { PressureHpa = 500, AltitudeMeters = 5600, AltitudeFeet = 5600 / WeatherUnits.FeetToMeters, CloudCoverPercent = 65, RelativeHumidity = 75 },
+                new() { PressureHpa = 300, AltitudeMeters = 9200, AltitudeFeet = 9200 / WeatherUnits.FeetToMeters, CloudCoverPercent = 20, RelativeHumidity = 55 }
+            }
+        };
+
+        var layers = _builder.BuildCloudLayers(metar, windsAloft, stationElevationFeet: 382);
+
+        // 3 METAR layers + 3 upper-air layers = 6 distinct layers (none collapsed into a single deck)
+        Assert.Equal(6, layers.Count);
+        Assert.True(layers.Zip(layers.Skip(1), (a, b) => a.BaseMeters < b.BaseMeters).All(x => x));
+    }
+
+    [Fact]
+    public void SmoothingPipeline_FadeIn_PreservesLowCoverageFewCloudLayers()
+    {
+        var pipeline = new SkyWeave.Core.Services.SmoothingPipeline();
+        var toLayers = new List<CloudLayer>
+        {
+            new() { BaseMeters = 650, TopMeters = 950, Density = 0.2, CoveragePercent = 0.15, Type = CloudType.FEW },
+            new() { BaseMeters = 1200, TopMeters = 1800, Density = 0.4, CoveragePercent = 0.35, Type = CloudType.SCT },
+            new() { BaseMeters = 3100, TopMeters = 3900, Density = 0.7, CoveragePercent = 0.70, Type = CloudType.BKN }
+        };
+
+        var smoothed = pipeline.InterpolateCloudLayers(new List<CloudLayer>(), toLayers, 0.25);
+
+        Assert.Equal(3, smoothed.Count);
+    }
 }

@@ -74,7 +74,7 @@ public class EfbEndpointTests : IAsyncLifetime
         Assert.True(isRunningProp.GetBoolean());
 
         Assert.True(root.TryGetProperty("version", out var versionProp));
-        Assert.Equal("0.6.0", versionProp.GetString());
+        Assert.Equal(SkyWeave.Core.SkyWeaveVersion.Current, versionProp.GetString());
 
         Assert.True(root.TryGetProperty("simConnected", out var simConnProp));
         Assert.True(simConnProp.GetBoolean());

@@ -8,6 +8,9 @@
             <ResourceDictionary.MergedDictionaries>
                 <ui:ThemesDictionary Theme="Dark" />
                 <ui:ControlsDictionary />
+                <ResourceDictionary Source="Resources/DesignTokens.xaml" />
+                <ResourceDictionary Source="Resources/Icons.xaml" />
+                <ResourceDictionary Source="Resources/Styles.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <!-- Converters -->
@@ -20,6 +23,14 @@
             <local:BoolToOpacityConverter x:Key="BoolToOpacity"/>
             <local:BooleanToVisibilityConverter x:Key="BooleanToVisibility"/>
             <local:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVisibility"/>
+            <local:InverseBoolConverter x:Key="InverseBool"/>
+            <local:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility"/>
+            <local:EnumEqualsConverter x:Key="EnumEquals"/>
+            <local:EnumToVisibilityConverter x:Key="EnumToVisibility"/>
+            <local:HealthStatusToBrushConverter x:Key="HealthStatusToBrush"/>
+            <local:IndexToSegmentFillConverter x:Key="IndexToSegmentFill"/>
+            <local:NullOrEmptyToVisibilityConverter x:Key="NullOrEmptyToVisibility"/>
+            <local:SeverityTextToBrushConverter x:Key="SeverityTextToBrush"/>
 
             <!-- Dark Flight Deck Color Tokens -->
             <SolidColorBrush x:Key="Bg.Deep" Color="#080C14"/>

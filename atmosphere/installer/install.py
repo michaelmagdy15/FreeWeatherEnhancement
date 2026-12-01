@@ -44,6 +44,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 import urllib.request
 import zipfile
@@ -63,6 +64,10 @@ EFB = "atmospheremod-weather"
 SECTION = "ATMOSPHEREMOD"
 ISSUES = "https://github.com/tomwhoca/AtmosphereMod/issues"
 BACKUP = "ReShade.ini.atmospheremod.bak"
+# The register space of the mod's root parameters, in the add-on and the patched shaders alike. The RenoDX HDR mod for
+# MSFS 2024 adds its own to the same root signature in space 50, and with the mod's already there its replacements fail
+# (GitHub issue 22), so --renodx moves the mod's. Nothing else needs it.
+DEFAULT_SPACE, RENODX_SPACE = 50, 51
 RESHADE_LIBRARY = "ReShade64.dll"  # ReShade loaded by another program (OptiShade)
 # What the standard ReShade build logs when it skips an add-on: in that build's DLL, not in the build with
 # full add-on support (checked on 6.8.0), so it tells them apart before the sim has run.
@@ -114,7 +119,10 @@ def version() -> str:
 
 def sim_running() -> bool:
     # (tasklist answers in the system's language and console code page: compare bytes, the exe name is ASCII)
-    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE}", "/NH"], capture_output=True).stdout
+    try:
+        out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE}", "/NH"], capture_output=True).stdout
+    except OSError:  # (no tasklist: not Windows, issue #36)
+        return False
     return EXE.lower().encode() in out.lower()
 
 
@@ -257,9 +265,8 @@ def find_reshade(sim: Path) -> tuple[str, str | None]:
     """How ReShade is loaded in the sim's folder, and a note to show, if any.
     ReShade's own installer puts it in dxgi.dll. Another program can load it
     as ReShade64.dll instead: OptiShade does, from its own dxgi.dll or
-    winmm.dll. One user has reported that way working, with OptiShade 0.21.4
-    (pull request #5); it isn't tested here (no OptiShade release was
-    available to test with)."""
+    winmm.dll (through OptiScaler). Tested here with OptiShade 0.21.6 and 1.0
+    (November 2026); users reported it working from 0.21.2 on."""
     library = sim / RESHADE_LIBRARY
     reshade_dxgi = (sim / "dxgi.dll").exists() and (not library.exists()
                                                      or product_name(sim / "dxgi.dll") == "ReShade")
@@ -272,8 +279,8 @@ def find_reshade(sim: Path) -> tuple[str, str | None]:
         return "dxgi.dll", (f"Warning: there's also a {RESHADE_LIBRARY}, which another program such as OptiShade "
                             f"loads, so ReShade may load twice. Keep only one: OptiShade's or ReShade's own.")
     return (f"{RESHADE_LIBRARY}, loaded by another program such as OptiShade",
-            f"ReShade loaded by another program, such as OptiShade: one user has reported it working with "
-            f"OptiShade 0.21.4, but it isn't tested here. Please report whether it works for you: {ISSUES}")
+            f"ReShade loaded by another program, such as OptiShade (tested with OptiShade 0.21.6 and 1.0). "
+            f"If the mod doesn't work with it for you, please report it: {ISSUES}")
 
 
 def reshade_version(sim: Path) -> str | None:
@@ -306,8 +313,8 @@ def community_folder(sim: Path | None = None) -> Path | None:
     """<InstalledPackagesPath>\\Community, from MSFS 2024's UserCfg.opt: the
     Steam version's first for a sim in a Steam library, else the MS Store
     version's (a PC can have both, or one left over from an old install)."""
-    store = Path(os.environ["LOCALAPPDATA"]) / "Packages/Microsoft.Limitless_8wekyb3d8bbwe/LocalCache/UserCfg.opt"
-    steam = Path(os.environ["APPDATA"]) / "Microsoft Flight Simulator 2024/UserCfg.opt"
+    store = Path(os.environ.get("LOCALAPPDATA", "")) / "Packages/Microsoft.Limitless_8wekyb3d8bbwe/LocalCache/UserCfg.opt"
+    steam = Path(os.environ.get("APPDATA", "")) / "Microsoft Flight Simulator 2024/UserCfg.opt"
     on_steam = sim is not None and "steamapps" in (part.lower() for part in sim.parts)
     for cfg in (steam, store) if on_steam else (store, steam):
         if cfg.exists():
@@ -337,13 +344,41 @@ def is_link(path: Path) -> bool:
     return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == junction
 
 
+def remove_tree(folder: Path) -> None:
+    """shutil.rmtree, also through read-only files and folders (their mark
+    cleared), and again a few times for a moment's lock (an antivirus scan, the
+    search indexer). If Windows still refuses, an InstallError names the folder
+    to delete by hand (issue #42: "Access is denied" on the EFB app's Assets
+    folder stopped the uninstaller, and the installer left the old app)."""
+    def writable(func, path, _exc):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    error = None
+    for attempt in range(4):
+        try:
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(folder, onexc=writable)
+            else:
+                shutil.rmtree(folder, onerror=writable)
+            return
+        except OSError as e:
+            error = e
+            if not folder.exists():
+                return
+            time.sleep(0.5 * (attempt + 1))
+    raise InstallError(f"Windows didn't allow deleting {folder} ({getattr(error, 'strerror', None) or error}). "
+                       "Close the sim and any window showing that folder, or delete the folder yourself, "
+                       "then run this again.")
+
+
 def remove_package(target: Path) -> str | None:
     """Remove a package from Community. A link (is_link) goes as the link only:
     the folder it points to stays as it is (shutil.rmtree refuses links, the
     error of issues #8 and #10). Returns where the link pointed, None for a
     folder."""
     if not is_link(target):
-        shutil.rmtree(target)
+        remove_tree(target)
         return None
     try:
         points_to = os.readlink(target).removeprefix("\\\\?\\")
@@ -411,12 +446,23 @@ def powershell() -> str | None:
     return str(usual) if usual.exists() else shutil.which("powershell") or shutil.which("pwsh")
 
 
+def under_wine() -> bool:
+    """Running in Wine or Proton (Linux): its ntdll has wine_get_version."""
+    try:
+        import ctypes
+        return hasattr(ctypes.windll.ntdll, "wine_get_version")
+    except (AttributeError, OSError):
+        return False
+
+
 def signed_by_microsoft(folder: Path) -> bool | None:
     """dxc.exe, dxcompiler.dll and dxil.dll carry valid Microsoft Corporation
     Authenticode signatures (checked before running anything downloaded).
-    None: it can't be checked here, there's no PowerShell to run."""
+    None: it can't be checked here: there's no PowerShell to run, or it's
+    Wine's, which can't check signatures (issue #36; a download's checksum is
+    still checked)."""
     shell = powershell()
-    if shell is None:
+    if shell is None or under_wine():
         return None
     # (in a PowerShell string, a ' is written twice: a user name can have one)
     files = ", ".join("'" + str(folder / n).replace("'", "''") + "'" for n in DXC_FILES)
@@ -512,6 +558,15 @@ def set_key(text: str, key: str, value: str) -> str:
     return text[:section.start()] + body + text[section.end():]
 
 
+def register_space(renodx: bool | None, ini_text: str) -> int:
+    """--renodx or --no-renodx; without either, what the last install left in ReShade.ini, so that updating keeps it."""
+    if renodx is not None:
+        return RENODX_SPACE if renodx else DEFAULT_SPACE
+    section = re.search(rf"^\[{SECTION}\][^\[]*", ini_text, re.M)
+    key = re.search(r"^RegisterSpace=(\d+)\s*$", section.group(0), re.M) if section else None
+    return int(key.group(1)) if key else DEFAULT_SPACE
+
+
 def remove_section(text: str) -> str:
     return re.sub(rf"^\[{SECTION}\][^\[]*", "", text, flags=re.M)
 
@@ -549,7 +604,7 @@ def worker_count(given: int | None) -> int:
     return 1 if given is None else max(1, given)
 
 
-def patch(pak: Path, dxc: Path, work: Path, shaders: Path, log, workers: int) -> tuple[int, int, list[str]]:
+def patch(pak: Path, dxc: Path, work: Path, shaders: Path, log, workers: int, space: int) -> tuple[int, int, list[str]]:
     """Extract the pack into work/, patch, move the results into shaders/.
     Returns (patched, failed, crcs in the pack)."""
     if work.exists():
@@ -566,10 +621,17 @@ def patch(pak: Path, dxc: Path, work: Path, shaders: Path, log, workers: int) ->
     say("Patching them, one at a time (several minutes) ..." if workers == 1 else "Patching them (a minute or two) ...")
     import patch_dxil
     with contextlib.redirect_stdout(log):
-        failed = patch_dxil.patch_all(root=work, dxc=dxc, strict=False, workers=workers)
+        failed = patch_dxil.patch_all(root=work, dxc=dxc, strict=False, workers=workers, mod_space=space)
     made = sorted((work / "build" / "shaders").glob("*.cso"))
     for f in made:
         shutil.move(str(f), shaders / f.name)
+    # the cloud renderer's full set (patch_dxil.LEAN_LEAVE_OUT): the add-on runs it while a rare feature is on
+    full = sorted((work / "build" / "shaders" / "full").glob("*.cso"))
+    if full:
+        (shaders / "full").mkdir(exist_ok=True)
+        for f in full:
+            shutil.move(str(f), shaders / "full" / f.name)
+    made += full
     rows = list(csv.DictReader(open(work / "extracted" / "index.csv")))
     names = sorted({f"{r['crc32']}\t{r['entry']}" for r in rows})
     (shaders.parent / "shader_names.tsv").write_text("\n".join(names) + "\n")
@@ -625,6 +687,9 @@ def install(args) -> None:
     say(f"  shaders:    {pak}")
     say(f"  Community:  {community or 'not found: the EFB app (METAR features) is skipped'}")
     say(f"  data:       {data}")
+    space = register_space(args.renodx, read_ini(sim / "ReShade.ini"))
+    if space != DEFAULT_SPACE:
+        say(f"  RenoDX:     compatible, register space {space} (--no-renodx goes back)")
     if rv and tuple(int(x) for x in rv.split(".")[:2]) < (6, 8):
         say(f"  ReShade {rv} is too old: install 6.8 or newer with full add-on support.")
         raise InstallError("ReShade too old")
@@ -657,9 +722,9 @@ def install(args) -> None:
     workers = worker_count(args.workers)
     with open(data / "logs" / "install.log", "w", encoding="utf-8") as log:
         log.write(f"AtmosphereMod {version()} installer, {datetime.now():%Y-%m-%d %H:%M}\nsim {sim}\npak {pak}\n"
-                  f"reshade {rv or 'unknown'} ({reshade})\ndxc {dxc}\nworkers {workers}\n\n")
+                  f"reshade {rv or 'unknown'} ({reshade})\ndxc {dxc}\nworkers {workers}\nregister space {space}\n\n")
         log.flush()
-        patched, failed, pack = patch(pak, dxc, work, shaders, log, workers)
+        patched, failed, pack = patch(pak, dxc, work, shaders, log, workers, space)
     shutil.rmtree(work, ignore_errors=True)  # (the extracted game shaders aren't kept)
 
     # (a release may also carry replacement shaders of its own, for the variants this sim has)
@@ -707,7 +772,8 @@ def install(args) -> None:
         shutil.copy2(ini, sim / BACKUP)
     text = read_ini(ini)
     for key, value in (("DataPath", str(data)), ("TunablesPath", str(tunables)),
-                       ("InjectRootSignature", "1"), ("InjectGraphicsRootSignature", "1")):
+                       ("InjectRootSignature", "1"), ("InjectGraphicsRootSignature", "1"),
+                       ("RegisterSpace", str(space))):
         text = set_key(text, key, value)
     ini.write_text(text, encoding="utf-8")
     say(f"Add-on: {sim / ADDON}; ReShade.ini [{SECTION}] set" + (f" (backup {BACKUP})" if (sim / BACKUP).exists()
@@ -718,7 +784,7 @@ def install(args) -> None:
 
     record = {"version": version(), "date": f"{datetime.now():%Y-%m-%d %H:%M}", "sim": str(sim), "reshade": reshade,
               "addons": str(addons), "community": str(community) if community else None, "data": str(data),
-              "pak": pak.name, "patched": patched, "failed": failed}
+              "pak": pak.name, "patched": patched, "failed": failed, "register_space": space}
     (data / "install.json").write_text(json.dumps(record, indent=2))
     say()
     say("Done. Start the sim; Ctrl+Shift+F9 switches between the mod and stock, Ctrl+Shift+F10 reloads")
@@ -755,8 +821,8 @@ def uninstall(args) -> None:
         linked = remove_package(community / EFB)
         say(f"removed {community / EFB}" + (f" (a link: the folder it pointed to, {linked}, wasn't touched;"
                                             " delete it there if you no longer need it)" if linked else ""))
-    if data.exists() and ask(f"Also delete {data} (patched shaders, logs, your tunables.ini and presets)?", args.yes):
-        shutil.rmtree(data)
+    if data.exists() and ask(f"Also delete {data} (patched shaders, logs, your tunables.ini, presets and hotkeys)?", args.yes):
+        remove_tree(data)
         say(f"removed {data}")
     say("Uninstalled.")
 
@@ -791,6 +857,9 @@ def main() -> int:
     ap.add_argument("--dxc", type=Path, help="a folder with dxc.exe, dxcompiler.dll and dxil.dll")
     ap.add_argument("--workers", type=int, help="processes for patching the shaders (default: 1, one at a time, the "
                     "lightest load; more is faster, but several at once froze one PC)")
+    ap.add_argument("--renodx", action=argparse.BooleanOptionalAction, default=None,
+                    help="work next to the RenoDX HDR mod (a different register space for the mod). Installing again "
+                         "keeps it; --no-renodx goes back")
     ap.add_argument("--payload", type=Path, help=argparse.SUPPRESS)
     ap.add_argument("--yes", action="store_true", help="don't ask")
     ap.add_argument("--uninstall", action="store_true")

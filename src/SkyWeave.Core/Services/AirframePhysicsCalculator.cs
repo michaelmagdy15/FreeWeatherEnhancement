@@ -29,10 +29,10 @@ public enum AirframeProfile
 /// </summary>
 public class AirframePhysicsCalculator
 {
-    private const double MaxRollRateRadPerSec = 0.38;   // ~21.7 deg/sec max perturbation
-    private const double MaxPitchRateRadPerSec = 0.16;  // ~9.1 deg/sec max perturbation
-    private const double MaxYawRateRadPerSec = 0.18;    // ~10.3 deg/sec max perturbation
-    private const double MaxVerticalVelFps = 42.0;      // ~2,520 fpm max vertical perturbation
+    private const double MaxRollRateRadPerSec = 0.22;   // ~12.6 deg/sec max perturbation
+    private const double MaxPitchRateRadPerSec = 0.08;  // ~4.6 deg/sec max perturbation
+    private const double MaxYawRateRadPerSec = 0.08;    // ~4.6 deg/sec max perturbation
+    private const double MaxVerticalVelFps = 18.0;      // ~1,080 fpm max vertical perturbation
 
     private double _drydenRollState;
     private double _drydenPitchState;
@@ -52,15 +52,59 @@ public class AirframePhysicsCalculator
         AirframeProfile profile = AirframeProfile.Auto,
         double? randomSample = null)
     {
-        if (weather == null || isOnGround || intensityScale <= 0.01)
+        return CalculateStep(
+            weather,
+            aircraftLatitude,
+            aircraftLongitude,
+            aircraftAltitudeFeet,
+            aircraftHeadingDegrees,
+            aircraftWeightPounds,
+            isOnGround,
+            nearbyTraffic,
+            intensityScale,
+            profile,
+            motionSettings: null,
+            aircraftAglFeet: Math.Max(0.0, aircraftAltitudeFeet),
+            solarElevationDegrees: null,
+            inCloudDensity01: 0.0,
+            randomSample: randomSample);
+    }
+
+    public AirframePerturbation CalculateStep(
+        WeatherState? weather,
+        double aircraftLatitude,
+        double aircraftLongitude,
+        double aircraftAltitudeFeet,
+        double aircraftHeadingDegrees,
+        double aircraftWeightPounds,
+        bool isOnGround,
+        IReadOnlyList<AircraftTraffic>? nearbyTraffic,
+        double intensityScale,
+        AirframeProfile profile,
+        MotionCategorySettings? motionSettings,
+        double aircraftAglFeet = 2000.0,
+        double? solarElevationDegrees = null,
+        double inCloudDensity01 = 0.0,
+        double? randomSample = null)
+    {
+        double overallFactor = motionSettings != null ? motionSettings.OverallFactor : 1.0;
+        double effectiveIntensity = intensityScale * overallFactor;
+
+        if (weather == null || isOnGround || effectiveIntensity <= 0.01)
         {
             ResetFilterState();
             return AirframePerturbation.Zero;
         }
 
-        var clampedScale = Math.Clamp(intensityScale, 0.0, 2.0);
+        var clampedScale = Math.Clamp(effectiveIntensity, 0.0, 2.5);
+        double gustScale = motionSettings != null ? motionSettings.GustFactor : 1.0;
+        double updraftScale = motionSettings != null ? motionSettings.UpdraftFactor : 1.0;
+        double turbScale = motionSettings != null ? motionSettings.TurbulenceFactor : 1.0;
+        double rotationScale = motionSettings != null ? motionSettings.RotationFactor : 1.0;
+        double cloudContactMult = 1.0 + (Math.Clamp(inCloudDensity01, 0.0, 1.0) * 0.35);
+
         var massDamping = ComputeMassDampingFactor(aircraftWeightPounds);
-        var responseScale = massDamping * ComputeProfileFactor(profile, aircraftAltitudeFeet);
+        var responseScale = massDamping * ComputeProfileFactor(profile, aircraftAltitudeFeet) * cloudContactMult;
 
         // 1. Burnham-Hallock Wake Vortex Roll & Sink
         var (wakeRoll, wakePitch, wakeVert, wakeSummary) = CalculateWakeVortexPerturbation(
@@ -72,7 +116,7 @@ public class AirframePhysicsCalculator
             nearbyTraffic,
             massDamping);
 
-        // 2. Convective Microburst / Low-Level Windshear (below 3,500 ft AGL/MSL near intense cells)
+        // 2. Convective Microburst / Low-Level Windshear (below 4,500 ft near intense cells)
         var (mbPitch, mbVert, isWindshear, mbSummary) = CalculateMicroburstShear(
             weather,
             aircraftLatitude,
@@ -81,26 +125,40 @@ public class AirframePhysicsCalculator
             aircraftHeadingDegrees,
             massDamping);
 
-        // 3. Dryden Continuous Spectral Turbulence (CAT / Thermal / Mountain Wave)
+        // 3. Dryden Continuous Spectral Turbulence (CAT / Cloud Contact / Mountain Wave)
         var (catPitch, catYaw, catRoll, catVert) = CalculateDrydenTurbulence(
             weather,
             aircraftAltitudeFeet,
-            responseScale,
+            responseScale * turbScale,
             randomSample);
 
-        var totalPitch = Math.Clamp((wakePitch + mbPitch + catPitch) * clampedScale, -MaxPitchRateRadPerSec, MaxPitchRateRadPerSec);
-        var totalYaw = Math.Clamp(catYaw * clampedScale, -MaxYawRateRadPerSec, MaxYawRateRadPerSec);
-        var totalRoll = Math.Clamp((wakeRoll + catRoll) * clampedScale, -MaxRollRateRadPerSec, MaxRollRateRadPerSec);
-        var totalVert = Math.Clamp((wakeVert + mbVert + catVert) * clampedScale, -MaxVerticalVelFps, MaxVerticalVelFps);
+        // 4. Gust surge modulation along vertical & roll axes when surface/low-level gusts exist
+        double gustFactor = (weather.WindGustKnots.HasValue && weather.WindGustKnots.Value > weather.WindSpeedKnots + 3.0)
+            ? Math.Clamp((weather.WindGustKnots.Value - weather.WindSpeedKnots) / 25.0, 0.0, 1.2) * gustScale
+            : 0.0;
+        double gustRoll = gustFactor > 0.0 ? _drydenRollState * 0.025 * massDamping * gustFactor : 0.0;
+        double gustVert = gustFactor > 0.0 ? _drydenVerticalState * 1.4 * massDamping * gustFactor : 0.0;
+
+        // 5. Daytime Solar-Angle + AGL + Low-Cloud Convective Thermals
+        double thermalVert = solarElevationDegrees.HasValue
+            ? CalculateDaytimeThermalUpdraft(weather, aircraftAglFeet, solarElevationDegrees.Value, updraftScale) * massDamping
+            : 0.0;
+
+        var totalPitch = Math.Clamp((wakePitch + mbPitch + catPitch) * rotationScale * clampedScale, -MaxPitchRateRadPerSec, MaxPitchRateRadPerSec);
+        var totalYaw = Math.Clamp(catYaw * rotationScale * clampedScale, -MaxYawRateRadPerSec, MaxYawRateRadPerSec);
+        var totalRoll = Math.Clamp((wakeRoll + catRoll + gustRoll) * rotationScale * clampedScale, -MaxRollRateRadPerSec, MaxRollRateRadPerSec);
+        var totalVert = Math.Clamp(((wakeVert + mbVert + catVert + gustVert) * clampedScale) + (thermalVert * clampedScale), -MaxVerticalVelFps, MaxVerticalVelFps);
 
         var isWakeActive = Math.Abs(wakeRoll) > 0.02;
         var summary = isWindshear
             ? mbSummary
             : isWakeActive
                 ? wakeSummary
-                : Math.Abs(totalRoll) > 0.03 || Math.Abs(totalVert) > 2.0
-                    ? $"Dryden Spectral CAT (Roll {totalRoll * 57.2958:+0.0;-0.0}°/s, Vz {totalVert * 60:+0;-0} fpm)"
-                    : "Nominal";
+                : thermalVert > 0.45 && Math.Abs(totalRoll) < 0.03
+                    ? $"Solar Thermal Lift ({thermalVert * 60:+0} fpm, AGL {aircraftAglFeet:F0} ft)"
+                    : Math.Abs(totalRoll) > 0.008 || Math.Abs(totalVert) > 0.5
+                        ? $"Dryden Spectral CAT{(inCloudDensity01 > 0.15 ? " + Cloud" : "")} (Roll {totalRoll * 57.2958:+0.0;-0.0}°/s, Vz {totalVert * 60:+0;-0} fpm)"
+                        : "Nominal";
 
         return new AirframePerturbation(
             PitchRateRadPerSec: totalPitch,
@@ -110,6 +168,67 @@ public class AirframePhysicsCalculator
             IsWindshearWarning: isWindshear,
             IsWakeVortexActive: isWakeActive,
             ActiveEffectSummary: summary);
+    }
+
+    /// <summary>
+    /// Computes astronomical solar elevation angle (degrees above horizon) for the given coordinates and UTC timestamp.
+    /// </summary>
+    public static double ComputeSolarElevationDegrees(double latitudeDeg, double longitudeDeg, DateTime utcTime)
+    {
+        double latRad = Math.Clamp(latitudeDeg, -89.9, 89.9) * Math.PI / 180.0;
+        double declRad = (-23.44 * Math.Cos(2.0 * Math.PI * (utcTime.DayOfYear + 10.0) / 365.0)) * Math.PI / 180.0;
+        double localSolarHour = ((utcTime.TimeOfDay.TotalHours + (longitudeDeg / 15.0)) % 24.0 + 24.0) % 24.0;
+        double hourAngleRad = (localSolarHour - 12.0) * 15.0 * Math.PI / 180.0;
+
+        double sinElev = Math.Sin(latRad) * Math.Sin(declRad) +
+                         Math.Cos(latRad) * Math.Cos(declRad) * Math.Cos(hourAngleRad);
+        return Math.Asin(Math.Clamp(sinElev, -1.0, 1.0)) * 180.0 / Math.PI;
+    }
+
+    /// <summary>
+    /// Calculates convective daytime thermal updraft (ft/s) driven by solar elevation, surface heating,
+    /// aircraft AGL bell curve (50..7,500 ft), and low-cloud shading attenuation.
+    /// </summary>
+    public static double CalculateDaytimeThermalUpdraft(
+        WeatherState? weather,
+        double aircraftAglFeet,
+        double solarElevationDegrees,
+        double updraftScale = 1.0)
+    {
+        if (weather == null ||
+            solarElevationDegrees <= 4.0 ||
+            aircraftAglFeet < 50.0 ||
+            aircraftAglFeet > 7500.0 ||
+            weather.TemperatureCelsius < 8.0 ||
+            updraftScale <= 0.01)
+        {
+            return 0.0;
+        }
+
+        double lowCloudFactor = 1.0;
+        if (weather.CloudLayers != null)
+        {
+            foreach (var layer in weather.CloudLayers)
+            {
+                if (layer.BaseFeetAgl > 6500.0) continue;
+                if (layer.CoveragePercent >= 0.85)
+                {
+                    lowCloudFactor = Math.Min(lowCloudFactor, 0.25);
+                }
+                else if (layer.CoveragePercent >= 0.55)
+                {
+                    lowCloudFactor = Math.Min(lowCloudFactor, 0.55);
+                }
+            }
+        }
+
+        double aglNorm = Math.Clamp((aircraftAglFeet - 50.0) / 7450.0, 0.0, 1.0);
+        double aglBell = Math.Sin(aglNorm * Math.PI);
+        double sunFactor = Math.Sin(Math.Clamp(solarElevationDegrees, 0.0, 90.0) * Math.PI / 180.0);
+        double tempFactor = Math.Clamp((weather.TemperatureCelsius - 6.0) / 22.0, 0.2, 1.35);
+
+        double fps = 5.4 * aglBell * sunFactor * tempFactor * lowCloudFactor * Math.Clamp(updraftScale, 0.0, 2.5);
+        return Math.Clamp(fps, 0.0, 6.5);
     }
 
     public (double RollRadPerSec, double PitchRadPerSec, double VerticalFps, string Summary) CalculateWakeVortexPerturbation(
@@ -288,8 +407,8 @@ public class AirframePhysicsCalculator
             return (0, 0, 0, 0);
         }
 
-        // First-order Gauss-Markov / Dryden spectral filter (alpha = 0.65 correlation)
-        const double alpha = 0.65;
+        // First-order Gauss-Markov / Dryden spectral filter (alpha = 0.80 correlation for smooth organic bumps)
+        const double alpha = 0.80;
         var beta = Math.Sqrt(1.0 - alpha * alpha);
 
         double n1, n2, n3, n4;
@@ -315,10 +434,10 @@ public class AirframePhysicsCalculator
 
         var scale = baseIndex * responseScale;
         return (
-            PitchRadPerSec: _drydenPitchState * 0.08 * scale,
-            YawRadPerSec: _drydenYawState * 0.09 * scale,
-            RollRadPerSec: _drydenRollState * 0.22 * scale,
-            VerticalFps: _drydenVerticalState * 16.0 * scale);
+            PitchRadPerSec: _drydenPitchState * 0.018 * scale,
+            YawRadPerSec: _drydenYawState * 0.015 * scale,
+            RollRadPerSec: _drydenRollState * 0.045 * scale,
+            VerticalFps: _drydenVerticalState * 2.2 * scale);
     }
 
     public static double ComputeMassDampingFactor(double weightPounds)
@@ -351,6 +470,61 @@ public class AirframePhysicsCalculator
         _drydenPitchState = 0;
         _drydenYawState = 0;
         _drydenVerticalState = 0;
+    }
+
+    /// <summary>
+    /// Validates the flight-envelope gate (off-ground, TAS >= 40 kt, AGL >= 50 ft and >= 200 ft for CAT)
+    /// and adds the perturbation delta onto the current SimConnect body rates so velocity writes never
+    /// overwrite the aircraft's live climb or turn rate.
+    /// </summary>
+    public static bool TryBuildAdditiveVelocityCommand(
+        AirframePerturbation perturbation,
+        double aglFeet,
+        double trueAirspeedKnots,
+        bool isOnGround,
+        double currentPitchRateRadPerSec,
+        double currentYawRateRadPerSec,
+        double currentRollRateRadPerSec,
+        double currentVelocityBodyYFps,
+        out double targetPitchRateRadPerSec,
+        out double targetYawRateRadPerSec,
+        out double targetRollRateRadPerSec,
+        out double targetVelocityBodyYFps)
+    {
+        targetPitchRateRadPerSec = 0;
+        targetYawRateRadPerSec = 0;
+        targetRollRateRadPerSec = 0;
+        targetVelocityBodyYFps = 0;
+
+        if (isOnGround || !double.IsFinite(trueAirspeedKnots) || trueAirspeedKnots < 40.0 ||
+            !double.IsFinite(aglFeet) || aglFeet < 50.0)
+        {
+            return false;
+        }
+
+        if (!perturbation.IsWindshearWarning && !perturbation.IsWakeVortexActive && aglFeet < 200.0)
+        {
+            return false;
+        }
+
+        if (Math.Abs(perturbation.RollRateRadPerSec) <= 0.004 &&
+            Math.Abs(perturbation.PitchRateRadPerSec) <= 0.003 &&
+            Math.Abs(perturbation.YawRateRadPerSec) <= 0.003 &&
+            Math.Abs(perturbation.VerticalVelocityFps) <= 0.25)
+        {
+            return false;
+        }
+
+        var safePitch = double.IsFinite(currentPitchRateRadPerSec) ? currentPitchRateRadPerSec : 0.0;
+        var safeYaw = double.IsFinite(currentYawRateRadPerSec) ? currentYawRateRadPerSec : 0.0;
+        var safeRoll = double.IsFinite(currentRollRateRadPerSec) ? currentRollRateRadPerSec : 0.0;
+        var safeVert = double.IsFinite(currentVelocityBodyYFps) ? currentVelocityBodyYFps : 0.0;
+
+        targetPitchRateRadPerSec = safePitch + perturbation.PitchRateRadPerSec;
+        targetYawRateRadPerSec = safeYaw + perturbation.YawRateRadPerSec;
+        targetRollRateRadPerSec = safeRoll + perturbation.RollRateRadPerSec;
+        targetVelocityBodyYFps = safeVert + perturbation.VerticalVelocityFps;
+        return true;
     }
 
     private static double CalculateBearingDegrees(double lat1, double lon1, double lat2, double lon2)

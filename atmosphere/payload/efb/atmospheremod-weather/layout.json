@@ -6,9 +6,14 @@
       "date": 134354045552872836
     },
     {
+      "path": "html_ui/efb_ui/efb_apps/AtmoWeather/AtmoUI.js",
+      "size": 198535,
+      "date": 134397647489039326
+    },
+    {
       "path": "html_ui/efb_ui/efb_apps/AtmoWeather/AtmoWeather.js",
-      "size": 227131,
-      "date": 134383565477288298
+      "size": 145995,
+      "date": 134397647489140184
     }
   ]
 }

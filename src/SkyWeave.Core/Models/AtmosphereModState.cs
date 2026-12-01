@@ -140,13 +140,13 @@ public class AtmosphereModState
 }
 
 /// <summary>
-/// Complete set of 51 shader &amp; add-on tunables (T0..T15 and C0..C34) for AtmosphereMod v0.6.1,
+/// Complete set of 55 shader &amp; add-on tunables (T0..T16 and C0..C37) for AtmosphereMod v0.8.0,
 /// matching %LOCALAPPDATA%\AtmosphereMod\tunables.ini and the AtmosphereMod.Settings CommBus protocol.
 /// </summary>
 public class AtmosphereModTunables
 {
-    public const int TCount = 16;
-    public const int CCount = 35;
+    public const int TCount = 17;
+    public const int CCount = 38;
 
     public bool Enabled { get; set; } = true;
     public double[] T { get; } = new double[TCount];
@@ -169,7 +169,8 @@ public class AtmosphereModTunables
         1.0,    // T12: Distant haze reach beyond 357 km
         1.0,    // T13: Weather-driven haze from live METAR
         0.0,    // T14: Ozone amount in Dobson Units (0 = automatic Fortuin & Kelder climatology)
-        1.0     // T15: Smooth multi-station haze transitions
+        1.0,    // T15: Smooth multi-station haze transitions
+        1.0     // T16: METAR haze strength scale (1.0 = as reported; 0.5 ≈ double visibility)
     ];
 
     public static readonly double[] DefaultC =
@@ -190,7 +191,7 @@ public class AtmosphereModTunables
         0.0,    // C13: Reserved (aircraft pitch)
         0.0,    // C14: Reserved (aircraft bank)
         0.0,    // C15: Reserved (aircraft wingspan)
-        0.5,    // C16: Solid cloud thickness (0.5 in v0.6.1)
+        0.5,    // C16: Solid cloud thickness
         0.33,   // C17: Cloud base density profile exponent
         0.0,    // C18: High-cloud transition altitude (m, 0 = 6000m)
         1.5,    // C19: High-cloud (cirrus) thickness multiplier
@@ -208,7 +209,10 @@ public class AtmosphereModTunables
         600.0,  // C31: Cloud-top billow size (m)
         0.0,    // C32: Experimental towering thunderstorm clouds (supercell/CB)
         10.0,   // C33: Visibility inside clouds around aircraft (m at cumulus core; 0 = stock)
-        0.1     // C34: Structure inside clouds (0..2; 0 = even fog)
+        0.1,    // C34: Structure inside clouds (0..2; 0 = even fog)
+        0.0,    // C35: Reserved
+        0.0,    // C36: Sun-facing cloud sides light reflection (0..1)
+        2.0     // C37: Varied cloud tops (0=sim uniform, 1=rounded, 2=varied + rounded)
     ];
 
     public AtmosphereModTunables()

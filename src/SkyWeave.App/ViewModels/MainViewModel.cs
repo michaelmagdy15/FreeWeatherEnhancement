@@ -9,6 +9,8 @@ using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SkyWeave.App.Models;
+using SkyWeave.App.Services;
+using SkyWeave.Core;
 using SkyWeave.Core.Injectors;
 using SkyWeave.Core.Models;
 using SkyWeave.Core.Services;
@@ -144,16 +146,38 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     public ObservableCollection<AircraftTraffic> NearbyTrafficList { get; } = new();
     public IReadOnlyList<FamousHistoricalStormPreset> FamousHistoricalStorms => _extremeWeatherHunter.GetFamousHistoricalStorms();
 
-    public string VersionText { get; } = $"v{typeof(MainViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0"}-beta";
+    private readonly SettingsStore _settingsStore = new();
+    private readonly SessionLogService _sessionLog = new();
+    private readonly TileCacheService _tileCacheService = new();
+    private WeatherState? _lastUiState;
+    private bool _initialized;
+
+    [ObservableProperty]
+    private NavigationSection _selectedSection = NavigationSection.FlightDeck;
+
+    public SessionLogService SessionLog => _sessionLog;
+    public AtmosphereStudioViewModel AtmosphereStudio { get; }
+    public WeatherStudioViewModel WeatherStudio { get; }
+    public OfflinePreloaderViewModel OfflinePreloader { get; }
+
+    public string VersionText { get; } = SkyWeaveVersion.Display;
 
     public ObservableCollection<MapStationViewModel> MapStations { get; } = new();
     public ObservableCollection<AirportViewModel> NearbyAirports { get; } = new();
 
-    public MainViewModel()
+    [RelayCommand]
+    private void Navigate(NavigationSection section)
     {
-        _weatherEngine = new WeatherEngine();
-        _simConnect = new SimConnectManager();
-        _stationFinder = new StationFinder();
+        SelectedSection = section;
+    }
+
+    public MainViewModel() : this(new WeatherEngine(), new SimConnectManager()) { }
+
+    public MainViewModel(WeatherEngine weatherEngine, SimConnectManager simConnect)
+    {
+        _weatherEngine = weatherEngine;
+        _simConnect = simConnect;
+        _stationFinder = _weatherEngine.StationFinder;
         _networkDetector = new NetworkClientDetector(TimeSpan.FromSeconds(3));
         _networkDetector.OnlineClientStatusChanged += OnOnlineClientStatusChanged;
 
@@ -166,6 +190,9 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         FlightPlan = new FlightPlanViewModel(this, _weatherEngine);
         Sounding = new SoundingViewModel();
         Gsx = new GsxGroundOpsViewModel(this);
+        AtmosphereStudio = new AtmosphereStudioViewModel(this, _weatherEngine.AtmosphereMod);
+        WeatherStudio = new WeatherStudioViewModel(this, _weatherEngine);
+        OfflinePreloader = new OfflinePreloaderViewModel(this, _weatherEngine, _weatherEngine.OfflineService);
 
         _gsxService.StateUpdated += (s, gsxState) => RunOnUIThread(() => Gsx.UpdateFromState(gsxState));
         _gsxService.ServiceRequested += async (svc) => await RequestGsxServiceAsync(svc);
@@ -174,7 +201,11 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         _weatherEngine.PassiveDataReceived += OnPassiveData;
         _weatherEngine.ErrorOccurred += OnError;
         _weatherEngine.WprGenerated += OnWprGenerated;
-        
+        _weatherEngine.SourceHealth.HealthChanged += () => RunOnUIThread(() =>
+            Settings.RefreshSourceHealth(_weatherEngine.SourceHealth.GetSnapshot()));
+
+        WeatherApiServer.AtmosphereSettingsUpdated += (_, _) => PushAtmosphereModSettingsToSim();
+
         _simConnect.Connected += OnConnected;
         _simConnect.Disconnected += OnDisconnected;
         _simConnect.ErrorOccurred += OnError;
@@ -187,8 +218,10 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         LoadSettings();
         ApplyInjectionSettings();
         ApplySkyAnchorSettings();
+        ReapplyDisplayUnits();
         LoadNearbyAirports();
         Settings.RefreshPlugins();
+        Settings.RefreshSourceHealth(_weatherEngine.SourceHealth.GetSnapshot());
 
         _clockTimer = new Timer(_ =>
         {
@@ -199,12 +232,38 @@ public partial class MainViewModel : ViewModelBase, IDisposable
             });
         }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
 
-        AppendLog($"=== SkyWeave session start (v{GetType().Assembly.GetName().Version}) ===");
+        AppendLog($"=== SkyWeave {SkyWeaveVersion.Display} session start ===");
         AppendDiagnostics();
+    }
+
+    public async Task InitializeAsync()
+    {
+        if (_initialized) return;
+        _initialized = true;
+
         _ = StartEfbAsync();
-        if (_simConnect.IsSimRunning())
+
+        if (Settings.AutoLoadSimBriefAtLaunch && !string.IsNullOrWhiteSpace(Settings.SimBriefPilotId))
         {
-            RunOnUIThread(async () => await ConnectAsync());
+            _ = FlightPlan.FetchPlanAsync();
+        }
+
+        if ((Settings.AutoConnect || _simConnect.IsSimRunning()) && !_simConnect.IsConnected)
+        {
+            await ConnectAsync();
+        }
+    }
+
+    public void ReapplyDisplayUnits()
+    {
+        WeatherDisplay.ReapplyUnits(Settings.TemperatureUnit, Settings.PressureUnit, Settings.WindSpeedUnit);
+    }
+
+    public void RequestRadarReload()
+    {
+        if (_lastUiState != null)
+        {
+            LoadRadarTilesForState(_lastUiState);
         }
     }
 
@@ -240,8 +299,6 @@ public partial class MainViewModel : ViewModelBase, IDisposable
                     allowLanAccess: Settings.AllowLanEfbAccess,
                     port: port);
 
-                WeatherApiServer.HotPatchTagProvider = WeatherInjector.BuildLiveCoherentHotPatchTag;
-                WeatherApiServer.HotPatchScriptProvider = WeatherInjector.GetLiveCoherentHotPatchScript;
                 WeatherInjector.OnPanelNeedsRepatch = () => WeatherApiServer.BridgePanelPatched = false;
                 WeatherInjector.OnPanelPatched = () => WeatherApiServer.BridgePanelPatched = true;
                 WeatherApiServer.BridgeDiagnosticLogged -= OnBridgeDiagnosticLogged;
@@ -301,6 +358,11 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(IsEfbConflict));
         OnPropertyChanged(nameof(EfbLocalUrl));
         OnPropertyChanged(nameof(EfbLanAddressText));
+
+        Settings.EfbStatusText = EfbStatusText;
+        Settings.IsEfbRunning = IsEfbRunning;
+        Settings.EfbLocalUrl = EfbLocalUrl;
+        Settings.EfbLanUrl = EfbLanAddressText;
     }
 
     private void OnOnlineClientStatusChanged(bool isRunning, string? clientName)
@@ -976,18 +1038,19 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 
     public async Task SelectAirportAsync(string? icaoId)
     {
-        if (string.IsNullOrEmpty(icaoId)) return;
+        if (string.IsNullOrWhiteSpace(icaoId)) return;
 
-        Connection.ManualStation = icaoId;
-        var airports = _stationFinder.AllAirports.ToList();
-        var match = airports.FirstOrDefault(a => a.IcaoId == icaoId);
-        if (match != null)
+        var clean = icaoId.Trim().ToUpperInvariant();
+        Connection.ManualStation = clean;
+        Connection.StatusText = $"Resolving {clean}...";
+        var (found, airport, err) = await _weatherEngine.SelectStationByIcaoAsync(clean);
+        if (found && airport != null)
         {
-            Connection.SelectedAirportName = $"{match.IcaoId} - {match.Name}";
-            Connection.StatusText = $"Selected {match.IcaoId}";
-            AppendLog($"Selected airport: {match.IcaoId} ({match.Name})");
+            Connection.SelectedAirportName = StationFinder.FormatAirportLabel(airport, clean);
+            WeatherDisplay.StationNameDisplay = Connection.SelectedAirportName;
+            Connection.StatusText = $"Selected {airport.IcaoId}";
+            AppendLog($"Selected airport: {Connection.SelectedAirportName}");
 
-            await _weatherEngine.UpdatePositionAsync(match.Latitude, match.Longitude);
             if (_simConnect.IsConnected && !Connection.IsPassiveMode)
             {
                 EnsureInjectorInitialized();
@@ -999,22 +1062,26 @@ public partial class MainViewModel : ViewModelBase, IDisposable
                 UpdateEfbStatus();
             }
         }
+        else if (!string.IsNullOrWhiteSpace(err))
+        {
+            Connection.StatusText = err;
+            AppendLog(err);
+        }
     }
 
     public async Task UseManualStationAsync()
     {
         if (string.IsNullOrWhiteSpace(Connection.ManualStation)) return;
 
-        var icao = Connection.ManualStation.Trim().ToUpper();
+        var icao = Connection.ManualStation.Trim().ToUpperInvariant();
         Connection.StatusText = $"Fetching weather for {icao}...";
         AppendLog($"Manual station lookup: {icao}");
 
-        var airports = _stationFinder.AllAirports.ToList();
-        var match = airports.FirstOrDefault(a => a.IcaoId == icao);
-        if (match != null)
+        var (found, airport, err) = await _weatherEngine.SelectStationByIcaoAsync(icao);
+        if (found && airport != null)
         {
-            Connection.SelectedAirportName = $"{match.IcaoId} - {match.Name}";
-            await _weatherEngine.UpdatePositionAsync(match.Latitude, match.Longitude);
+            Connection.SelectedAirportName = StationFinder.FormatAirportLabel(airport, icao);
+            WeatherDisplay.StationNameDisplay = Connection.SelectedAirportName;
             if (_simConnect.IsConnected && !Connection.IsPassiveMode)
             {
                 EnsureInjectorInitialized();
@@ -1026,13 +1093,17 @@ public partial class MainViewModel : ViewModelBase, IDisposable
                 UpdateEfbStatus();
                 Connection.StatusText = "Weather engine running";
             }
+            else
+            {
+                Connection.StatusText = $"Loaded {airport.IcaoId}";
+            }
         }
         else
         {
-            AppendLog($"Airport {icao} not found in database, using coordinates");
+            var msg = err ?? $"Station '{icao}' not found";
+            Connection.StatusText = msg;
+            AppendLog(msg);
         }
-
-        await Task.CompletedTask;
     }
 
     private (double lat, double lon)? ResolveStartCoordinates()
@@ -1150,6 +1221,11 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         var pos = _simConnect.GetAircraftPosition();
         if (Connection.IsInjecting && !telemetry.IsOnGround && pos.HasValue && state != null)
         {
+            var aglFeet = pos.Value.AltitudeFeet - telemetry.GroundAltitudeFeet;
+            var airframeProfile = ParseAirframeProfile(Injection.AirframeProfile);
+            var motionSettings = Settings.MotionProfiles.GetActive(airframeProfile, telemetry.TotalWeightPounds);
+            var solarElevDeg = AirframePhysicsCalculator.ComputeSolarElevationDegrees(pos.Value.Latitude, pos.Value.Longitude, DateTime.UtcNow);
+
             var perturbation = _airframePhysics.CalculateStep(
                 state,
                 pos.Value.Latitude,
@@ -1160,18 +1236,31 @@ public partial class MainViewModel : ViewModelBase, IDisposable
                 telemetry.IsOnGround,
                 _simConnect.NearbyTraffic,
                 Injection.TurbulenceIntensityPercent / 100.0,
-                ParseAirframeProfile(Injection.AirframeProfile));
+                airframeProfile,
+                motionSettings,
+                aglFeet,
+                solarElevDeg);
 
-            if (Math.Abs(perturbation.RollRateRadPerSec) > 0.015 ||
-                Math.Abs(perturbation.PitchRateRadPerSec) > 0.01 ||
-                Math.Abs(perturbation.VerticalVelocityFps) > 1.5)
+            if (AirframePhysicsCalculator.TryBuildAdditiveVelocityCommand(
+                    perturbation,
+                    aglFeet,
+                    telemetry.TrueAirspeedKnots,
+                    telemetry.IsOnGround,
+                    telemetry.RotationVelocityBodyXRadPerSec,
+                    telemetry.RotationVelocityBodyYRadPerSec,
+                    telemetry.RotationVelocityBodyZRadPerSec,
+                    telemetry.VelocityBodyYFeetPerSec,
+                    out var targetPitch,
+                    out var targetYaw,
+                    out var targetRoll,
+                    out var targetVert))
             {
                 _simConnect.ApplyAirframePerturbation(new AirframePerturbationData
                 {
-                    RotationVelocityBodyXRadPerSec = perturbation.PitchRateRadPerSec,
-                    RotationVelocityBodyYRadPerSec = perturbation.YawRateRadPerSec,
-                    RotationVelocityBodyZRadPerSec = perturbation.RollRateRadPerSec,
-                    VelocityBodyYFeetPerSec = perturbation.VerticalVelocityFps
+                    RotationVelocityBodyXRadPerSec = targetPitch,
+                    RotationVelocityBodyYRadPerSec = targetYaw,
+                    RotationVelocityBodyZRadPerSec = targetRoll,
+                    VelocityBodyYFeetPerSec = targetVert
                 });
             }
 
@@ -1403,36 +1492,88 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         // Update Synoptic Map (Isobars, Pressure Centers, Wind Barbs)
         Radar.UpdateSynoptic(state, nearbyAirports);
 
-        // Update Vertical Atmospheric Sounding Diagram
-        var acftAlt = _simConnect.GetAircraftPosition()?.AltitudeFeet;
+        var acftPos = _simConnect.GetAircraftPosition();
+        var acftAlt = acftPos?.AltitudeFeet;
+        var acftHdg = 0.0;
         Sounding.Update(state, acftAlt);
 
-        // Apply Units and Pilot Preferences
-        if (Settings.PressureUnit == "inHg")
-        {
-            var inHg = state.AltimeterHpa * 0.0295299830714;
-            WeatherDisplay.Altimeter = $"{inHg:F2} inHg ({state.AltimeterHpa:F1} hPa)";
-        }
-        else
-        {
-            WeatherDisplay.Altimeter = $"{state.AltimeterHpa:F1} hPa";
-        }
-
-        if (Settings.TemperatureUnit == "F")
-        {
-            var tempF = (state.TemperatureCelsius * 9.0 / 5.0) + 32.0;
-            var dewF = (state.DewpointCelsius * 9.0 / 5.0) + 32.0;
-            WeatherDisplay.Temperature = $"{tempF:F1}°F ({state.TemperatureCelsius:F1}°C)";
-            WeatherDisplay.Dewpoint = $"{dewF:F1}°F ({state.DewpointCelsius:F1}°C)";
-        }
-
-        if (Settings.WindSpeedUnit == "m/s")
-        {
-            var ms = state.WindSpeedKnots * 0.514444;
-            WeatherDisplay.Wind = $"{state.WindDirectionDegrees:F0}° @ {ms:F1} m/s ({state.WindSpeedKnots:F0} kt)";
-        }
+        _lastUiState = state;
+        WeatherDisplay.UpdateRadarDetails(_weatherEngine.RecentStrikes, _weatherEngine.DetectedStormCells);
+        ReapplyDisplayUnits();
+        Radar.UpdateAirborneRadar(state, state.Latitude, state.Longitude, acftAlt ?? 10000, acftHdg);
+        Radar.ActiveCycloneCount = state.ActiveCyclones?.Count ?? 0;
+        Radar.ActiveCycloneSummary = Radar.ActiveCycloneCount > 0 && state.ActiveCyclones != null
+            ? string.Join(" · ", state.ActiveCyclones.Select(c => $"{c.Classification} {c.Name} ({c.IntensityKnots} kt)"))
+            : "No active NHC tropical cyclones";
+        AtmosphereStudio.UpdateFromWeatherState(state);
+        WeatherStudio.SyncModeFromEngine();
+        Settings.RefreshSourceHealth(_weatherEngine.SourceHealth.GetSnapshot());
 
         UpdateSkyAnchorTelemetry();
+    }
+
+    private void LoadRadarTilesForState(WeatherState state)
+    {
+        if (state == null) return;
+        var zoom = Radar.SelectedRangeNm switch
+        {
+            <= 35 => 8,
+            <= 75 => 7,
+            <= 150 => 6,
+            _ => 5
+        };
+
+        var (tileX, tileY, pixelX, pixelY) = RadarTileCalculator.PositionToTile(state.Latitude, state.Longitude, zoom);
+        Radar.MapTiles.Clear();
+        Radar.SatelliteTiles.Clear();
+        Radar.RadarTiles.Clear();
+
+        var satRequested = Radar.SatelliteProvider switch
+        {
+            "NASA GIBS VIIRS" => SatelliteLayerProvider.NasaGibsViirs,
+            "GOES-East" => SatelliteLayerProvider.NasaGibsGoesEast,
+            "GOES-West" => SatelliteLayerProvider.NasaGibsGoesWest,
+            "EUMETSAT IR" => SatelliteLayerProvider.EumetsatMeteosatIr,
+            _ => SatelliteLayerProvider.Auto
+        };
+        var satResolved = SatelliteTileService.ResolveProvider(satRequested, state.Longitude);
+
+        var radarFrame = _weatherEngine.CurrentRadarFrame;
+        foreach (var (x, y) in RadarTileCalculator.MosaicTiles(tileX, tileY, zoom))
+        {
+            var mapVm = new RadarTileViewModel
+            {
+                Url = $"https://a.basemaps.cartocdn.com/dark_all/{zoom}/{x}/{y}.png",
+                X = 384 - pixelX + (x - tileX) * 256.0,
+                Y = 384 - pixelY + (y - tileY) * 256.0
+            };
+            Radar.MapTiles.Add(mapVm);
+            _ = LoadTileBitmapAsync(mapVm);
+
+            if (Radar.ShowSatellite)
+            {
+                var satVm = new RadarTileViewModel
+                {
+                    Url = SatelliteTileService.BuildTileUrl(satResolved, zoom, x, y),
+                    X = 384 - pixelX + (x - tileX) * 256.0,
+                    Y = 384 - pixelY + (y - tileY) * 256.0
+                };
+                Radar.SatelliteTiles.Add(satVm);
+                _ = LoadTileBitmapAsync(satVm);
+            }
+
+            if (radarFrame != null && !string.IsNullOrEmpty(radarFrame.TileUrl))
+            {
+                var radVm = new RadarTileViewModel
+                {
+                    Url = $"{radarFrame.TileUrl}/256/{zoom}/{x}/{y}/2/1_1.png",
+                    X = 384 - pixelX + (x - tileX) * 256.0,
+                    Y = 384 - pixelY + (y - tileY) * 256.0
+                };
+                Radar.RadarTiles.Add(radVm);
+                _ = LoadTileBitmapAsync(radVm);
+            }
+        }
     }
 
     private async Task LoadTileBitmapAsync(RadarTileViewModel tile)
@@ -1550,24 +1691,25 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 
     public void AppendLog(string message)
     {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        _sessionLog.Log(message);
+
         if (System.Windows.Application.Current != null && !System.Windows.Application.Current.Dispatcher.CheckAccess())
         {
-            System.Windows.Application.Current.Dispatcher.InvokeAsync(() => AppendLog(message));
+            System.Windows.Application.Current.Dispatcher.InvokeAsync(() => UpdateCompactLogText(message));
             return;
         }
+        UpdateCompactLogText(message);
+    }
 
-        var time = DateTime.Now.ToString("HH:mm:ss");
-        LogMessages = $"[{time}] {message}\n{LogMessages}";
-
-        try
-        {
-            Directory.CreateDirectory(LogFolderPath);
-            File.AppendAllText(LogFilePath, $"[{time}] {message}\n");
-        }
-        catch
-        {
-            // best-effort
-        }
+    private void UpdateCompactLogText(string message)
+    {
+        var time = DateTime.UtcNow.ToString("HH:mm:ss");
+        var line = $"[{time}] {message}";
+        var combined = string.IsNullOrEmpty(LogMessages) ? line : $"{line}\n{LogMessages}";
+        if (combined.Length > 12000)
+            combined = combined[..12000];
+        LogMessages = combined;
     }
 
     private string LogFolderPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyWeave", "Logs");
@@ -1585,65 +1727,58 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     {
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyWeave");
-            var path = Path.Combine(dir, "settings.json");
-            if (File.Exists(path))
-            {
-                var json = File.ReadAllText(path);
-                _settings = System.Text.Json.JsonSerializer.Deserialize<SkyWeave.App.Models.UserSettings>(json);
-                if (_settings != null)
-                {
-                    Settings.AutoConnect = _settings.AutoConnect;
-                    Settings.IsDarkTheme = _settings.IsDarkTheme;
-                    Settings.WindowWidth = _settings.WindowWidth;
-                    Settings.WindowHeight = _settings.WindowHeight;
-                    Settings.GlassOpacityPercent = _settings.GlassOpacityPercent;
-                    Injection.TurbulenceIntensityPercent = _settings.TurbulenceIntensityPercent;
-                    Injection.AirframeProfile = _settings.AirframeProfile ?? "Auto";
-                    Injection.WakeTurbulenceEnabled = _settings.WakeTurbulenceEnabled;
-                    Injection.WakeTurbulencePercent = _settings.WakeTurbulencePercent;
-                    Injection.GustEnhancementPercent = _settings.GustEnhancementPercent;
-                    Injection.ThunderstormIntensityPercent = _settings.ThunderstormIntensityPercent;
-                    Injection.PrecipitationPercent = _settings.PrecipitationPercent;
-                    Injection.AerosolPercent = _settings.AerosolPercent;
-                    Injection.RefreshIntervalSeconds = _settings.RefreshIntervalSeconds;
-                    Injection.InjectionIntervalSeconds = _settings.InjectionIntervalSeconds;
-                    Injection.SmoothingDurationMinutes = _settings.SmoothingDurationMinutes;
-                    Settings.AllowLanEfbAccess = _settings.AllowLanEfbAccess;
+            _settings = _settingsStore.Load();
+            Settings.AutoConnect = _settings.AutoConnect;
+            Settings.IsDarkTheme = _settings.IsDarkTheme;
+            Settings.WindowWidth = _settings.WindowWidth;
+            Settings.WindowHeight = _settings.WindowHeight;
+            Settings.GlassOpacityPercent = _settings.GlassOpacityPercent;
+            Injection.TurbulenceIntensityPercent = _settings.TurbulenceIntensityPercent;
+            Injection.AirframeProfile = _settings.AirframeProfile ?? "Auto";
+            Injection.WakeTurbulenceEnabled = _settings.WakeTurbulenceEnabled;
+            Injection.WakeTurbulencePercent = _settings.WakeTurbulencePercent;
+            Injection.GustEnhancementPercent = _settings.GustEnhancementPercent;
+            Injection.ThunderstormIntensityPercent = _settings.ThunderstormIntensityPercent;
+            Injection.PrecipitationPercent = _settings.PrecipitationPercent;
+            Injection.AerosolPercent = _settings.AerosolPercent;
+            Injection.RefreshIntervalSeconds = _settings.RefreshIntervalSeconds;
+            Injection.InjectionIntervalSeconds = _settings.InjectionIntervalSeconds;
+            Injection.SmoothingDurationMinutes = _settings.SmoothingDurationMinutes;
+            Settings.AllowLanEfbAccess = _settings.AllowLanEfbAccess;
 
-                    Settings.DepartureHoldEnabled = _settings.DepartureHoldEnabled;
-                    Settings.ArrivalHoldEnabled = _settings.ArrivalHoldEnabled;
-                    Settings.AutoFreezeOnApproach = _settings.AutoFreezeOnApproach;
-                    Settings.PressureUnit = _settings.PressureUnit ?? "inHg";
-                    Settings.TemperatureUnit = _settings.TemperatureUnit ?? "C";
-                    Settings.WindSpeedUnit = _settings.WindSpeedUnit ?? "kt";
-                    Settings.StreamerMode = _settings.StreamerMode;
-                    Settings.SimBriefPilotId = _settings.SimBriefPilotId ?? string.Empty;
-                    Settings.AutoLoadSimBriefAtLaunch = _settings.AutoLoadSimBriefAtLaunch;
-                    Settings.AutoMatchOnlineAtcWeather = _settings.AutoMatchOnlineAtcWeather;
-                    Settings.PreferOnlineAtisQnh = _settings.PreferOnlineAtisQnh;
-                    Settings.PreferIvaoMetar = _settings.PreferIvaoMetar;
-                    Settings.SyncWithSayIntentions = _settings.SyncWithSayIntentions;
-                    Settings.NavigraphUsername = _settings.NavigraphUsername ?? string.Empty;
-                    Settings.ChartProvider = _settings.ChartProvider ?? "Airmate";
-                    Settings.AirmateUsername = _settings.AirmateUsername ?? string.Empty;
-                    Settings.AirmatePassword = _settings.AirmatePassword ?? string.Empty;
-                    FlightPlan.ChartProvider = Settings.ChartProvider;
-                    FlightPlan.PilotId = Settings.SimBriefPilotId;
-                    ApplySkyAnchorSettings();
-                    ApplyOnlineAtcSettings();
-
-                    if (Settings.AutoLoadSimBriefAtLaunch && !string.IsNullOrWhiteSpace(Settings.SimBriefPilotId))
-                    {
-                        _ = FlightPlan.FetchPlanAsync();
-                    }
-
-                    if (Settings.AutoConnect)
-                    {
-                        _ = ConnectAsync();
-                    }
-                }
-            }
+            Settings.DepartureHoldEnabled = _settings.DepartureHoldEnabled;
+            Settings.ArrivalHoldEnabled = _settings.ArrivalHoldEnabled;
+            Settings.AutoFreezeOnApproach = _settings.AutoFreezeOnApproach;
+            Settings.PressureUnit = _settings.PressureUnit ?? "inHg";
+            Settings.TemperatureUnit = _settings.TemperatureUnit ?? "C";
+            Settings.WindSpeedUnit = _settings.WindSpeedUnit ?? "kt";
+            Settings.StreamerMode = _settings.StreamerMode;
+            Settings.SimBriefPilotId = _settings.SimBriefPilotId ?? string.Empty;
+            Settings.AutoLoadSimBriefAtLaunch = _settings.AutoLoadSimBriefAtLaunch;
+            Settings.AutoMatchOnlineAtcWeather = _settings.AutoMatchOnlineAtcWeather;
+            Settings.PreferOnlineAtisQnh = _settings.PreferOnlineAtisQnh;
+            Settings.PreferIvaoMetar = _settings.PreferIvaoMetar;
+            Settings.SyncWithSayIntentions = _settings.SyncWithSayIntentions;
+            Settings.NavigraphUsername = _settings.NavigraphUsername ?? string.Empty;
+            Settings.ChartProvider = _settings.ChartProvider ?? "Airmate";
+            Settings.AirmateUsername = _settings.AirmateUsername ?? string.Empty;
+            Settings.AirmatePassword = _settings.AirmatePassword ?? string.Empty;
+            FlightPlan.ChartProvider = Settings.ChartProvider;
+            FlightPlan.PilotId = Settings.SimBriefPilotId;
+            FlightPlan.ManualOriginIcao = _settings.ManualOriginIcao ?? string.Empty;
+            FlightPlan.ManualDestinationIcao = _settings.ManualDestinationIcao ?? string.Empty;
+            FlightPlan.ManualCruiseAltitudeFt = _settings.ManualCruiseAltitudeFt > 0 ? _settings.ManualCruiseAltitudeFt : 32000;
+            FlightPlan.RouteAutoRefreshEnabled = _settings.RouteAutoRefreshEnabled;
+            FlightPlan.RouteRefreshIntervalMinutes = _settings.RouteRefreshIntervalMinutes > 0 ? _settings.RouteRefreshIntervalMinutes : 20;
+            _weatherEngine.SetRouteAutoRefreshEnabled(FlightPlan.RouteAutoRefreshEnabled);
+            _weatherEngine.SetRouteRefreshIntervalMinutes(FlightPlan.RouteRefreshIntervalMinutes);
+            Settings.OperationMode = _settings.OperationMode ?? "LivePreset";
+            Settings.GenerateBoundaryFogLayer = _settings.GenerateBoundaryFogLayer;
+            AtmosphereStudio.AutoSeasonalEnabled = _settings.AutoSeasonalAtmosphere;
+            _weatherEngine.AtmosphereMod.AutoSeasonalEnabled = _settings.AutoSeasonalAtmosphere;
+            Settings.LoadMotionProfiles(_settings.MotionProfiles);
+            ApplySkyAnchorSettings();
+            ApplyOnlineAtcSettings();
         }
         catch (Exception ex)
         {
@@ -1682,6 +1817,11 @@ public partial class MainViewModel : ViewModelBase, IDisposable
             _settings.WindSpeedUnit = Settings.WindSpeedUnit;
             _settings.StreamerMode = Settings.StreamerMode;
             _settings.SimBriefPilotId = FlightPlan.PilotId;
+            _settings.ManualOriginIcao = FlightPlan.ManualOriginIcao;
+            _settings.ManualDestinationIcao = FlightPlan.ManualDestinationIcao;
+            _settings.ManualCruiseAltitudeFt = FlightPlan.ManualCruiseAltitudeFt;
+            _settings.RouteAutoRefreshEnabled = FlightPlan.RouteAutoRefreshEnabled;
+            _settings.RouteRefreshIntervalMinutes = FlightPlan.RouteRefreshIntervalMinutes;
             _settings.AutoLoadSimBriefAtLaunch = Settings.AutoLoadSimBriefAtLaunch;
             _settings.AutoMatchOnlineAtcWeather = Settings.AutoMatchOnlineAtcWeather;
             _settings.PreferOnlineAtisQnh = Settings.PreferOnlineAtisQnh;
@@ -1691,12 +1831,12 @@ public partial class MainViewModel : ViewModelBase, IDisposable
             _settings.ChartProvider = Settings.ChartProvider;
             _settings.AirmateUsername = Settings.AirmateUsername;
             _settings.AirmatePassword = Settings.AirmatePassword;
+            _settings.OperationMode = Settings.OperationMode;
+            _settings.AutoSeasonalAtmosphere = AtmosphereStudio.AutoSeasonalEnabled;
+            _settings.GenerateBoundaryFogLayer = Settings.GenerateBoundaryFogLayer;
+            _settings.MotionProfiles = Settings.MotionProfiles;
 
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyWeave");
-            Directory.CreateDirectory(dir);
-            var path = Path.Combine(dir, "settings.json");
-            var json = System.Text.Json.JsonSerializer.Serialize(_settings, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(path, json);
+            _settingsStore.Save(_settings);
         }
         catch (Exception ex)
         {
@@ -1713,6 +1853,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         _injector?.Dispose();
         _weatherEngine?.Dispose();
         _simConnect?.Dispose();
+        _tileCacheService?.Dispose();
         _passiveReadbackTimer?.Dispose();
         if (_efbServer != null)
         {

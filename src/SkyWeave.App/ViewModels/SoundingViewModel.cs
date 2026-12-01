@@ -34,6 +34,7 @@ public partial class SoundingViewModel : ViewModelBase
     public ObservableCollection<SoundingLevel> StandardLevels { get; } = new();
     public ObservableCollection<SoundingCloudBlock> CloudBlocks { get; } = new();
     public ObservableCollection<SoundingHazardBand> HazardBands { get; } = new();
+    public ObservableCollection<SoundingTableRow> TableRows { get; } = new();
 
     [RelayCommand]
     private void ToggleMode()
@@ -77,5 +78,28 @@ public partial class SoundingViewModel : ViewModelBase
         {
             HazardBands.Add(hb);
         }
+
+        TableRows.Clear();
+        foreach (var w in state.WindsAloft.OrderByDescending(x => x.AltitudeFeet))
+        {
+            var fl = w.AltitudeFeet >= 3000 ? $"FL{w.AltitudeFeet / 100.0:000}" : $"{w.AltitudeFeet:F0} ft";
+            var icing = state.IcingLayers.FirstOrDefault(i => w.AltitudeFeet >= i.BaseFeet && w.AltitudeFeet <= i.TopFeet)?.Severity.ToString() ?? "None";
+            var turb = w.TurbulenceIntensity.HasValue ? $"{w.TurbulenceIntensity.Value:F2}" : "0.00";
+            TableRows.Add(new SoundingTableRow(
+                fl,
+                $"{w.AltitudeFeet:F0} ft",
+                $"{w.TemperatureCelsius:+0.0;-0.0;0.0}°C",
+                $"{w.DirectionDegrees:000}° / {w.SpeedKnots:F0} kt",
+                icing,
+                turb));
+        }
     }
 }
+
+public sealed record SoundingTableRow(
+    string FlightLevel,
+    string AltitudeFeet,
+    string Temperature,
+    string Wind,
+    string Icing,
+    string Turbulence);

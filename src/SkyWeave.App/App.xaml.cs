@@ -1,88 +1,115 @@
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
+using Microsoft.Extensions.DependencyInjection;
+using SkyWeave.App.Services;
 using SkyWeave.App.ViewModels;
 using SkyWeave.App.Views;
-using Wpf.Ui.Appearance;
+using SkyWeave.Core.Services;
+using SkyWeave.SimBridge;
 
 namespace SkyWeave.App;
 
-public partial class App : Application
+public partial class App : System.Windows.Application
 {
+    private Mutex? _singleInstanceMutex;
+    private ServiceProvider? _serviceProvider;
+
+    private static string CrashLogPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "SkyWeave",
+        "Logs",
+        "crash.log");
+
     protected override void OnStartup(StartupEventArgs e)
     {
-        DispatcherUnhandledException += (s, args) =>
-        {
-            try
-            {
-                File.WriteAllText("crash_dispatcher.log", "DISPATCHER CRASH:\n" + args.Exception?.ToString());
-            }
-            catch { }
-        };
-
-        AppDomain.CurrentDomain.UnhandledException += (s, args) =>
-        {
-            try
-            {
-                File.WriteAllText("crash_global.log", "GLOBAL CRASH:\n" + args.ExceptionObject?.ToString());
-            }
-            catch { }
-        };
-
         base.OnStartup(e);
+
+        _singleInstanceMutex = new Mutex(true, "Global\\SkyWeave_SingleInstance_v1", out var createdNew);
+        if (!createdNew)
+        {
+            MessageBox.Show(
+                "SkyWeave is already running. Check your taskbar or system tray.",
+                "SkyWeave",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            Shutdown(0);
+            return;
+        }
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            LogUnhandled("DispatcherUnhandledException", args.Exception);
+            args.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+                LogUnhandled("AppDomain.UnhandledException", ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogUnhandled("TaskScheduler.UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
+
+        var services = new ServiceCollection();
+        ConfigureServices(services);
+        _serviceProvider = services.BuildServiceProvider();
+
+        var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
+        MainWindow = mainWindow;
+        mainWindow.Show();
+    }
+
+    private static void ConfigureServices(IServiceCollection services)
+    {
+        services.AddSingleton<StationFinder>();
+        services.AddSingleton<OfflineWeatherService>();
+        services.AddSingleton<IOfflineWeatherService>(sp => sp.GetRequiredService<OfflineWeatherService>());
+        services.AddSingleton<WeatherEngine>(sp => new WeatherEngine(
+            sp.GetRequiredService<StationFinder>(),
+            sp.GetRequiredService<IOfflineWeatherService>()));
+        services.AddSingleton<SimConnectManager>();
+        services.AddSingleton<SettingsStore>();
+        services.AddSingleton<SessionLogService>();
+        services.AddSingleton<TileCacheService>();
+        services.AddSingleton<MainViewModel>(sp => new MainViewModel(
+            sp.GetRequiredService<WeatherEngine>(),
+            sp.GetRequiredService<SimConnectManager>()));
+        services.AddSingleton<MainWindow>();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try
+        {
+            _serviceProvider?.Dispose();
+        }
+        catch { }
 
         try
         {
-            var logPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyWeave", "Logs", "debug_lifecycle.log");
-            void LogLifecycle(string msg)
-            {
-                try { File.AppendAllText(logPath, $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n"); } catch { }
-            }
-
-            LogLifecycle("Applying theme");
-            ApplicationThemeManager.Apply(ApplicationTheme.Dark);
-
-            LogLifecycle("Creating MainViewModel");
-            var viewModel = new MainViewModel();
-
-            LogLifecycle("Creating MainWindow");
-            var mainWindow = new MainWindow
-            {
-                DataContext = viewModel
-            };
-
-            MainWindow = mainWindow;
-
-            mainWindow.Closing += (s, args) =>
-            {
-                LogLifecycle($"MainWindow.Closing called! Cancel={args.Cancel}. StackTrace:\n{Environment.StackTrace}");
-            };
-
-            mainWindow.Closed += (s, args) =>
-            {
-                LogLifecycle("MainWindow.Closed called! Disposing viewModel.");
-                viewModel.Dispose();
-            };
-
-            Exit += (s, args) =>
-            {
-                LogLifecycle($"Application.Exit called! ExitCode={args.ApplicationExitCode}");
-            };
-
-            LogLifecycle("Calling mainWindow.Show()");
-            mainWindow.Show();
-            LogLifecycle($"mainWindow.Show() returned. IsVisible={mainWindow.IsVisible}, WindowState={mainWindow.WindowState}, Width={mainWindow.ActualWidth}, Height={mainWindow.ActualHeight}");
+            _singleInstanceMutex?.ReleaseMutex();
+            _singleInstanceMutex?.Dispose();
         }
-        catch (Exception ex)
+        catch { }
+
+        base.OnExit(e);
+    }
+
+    private static void LogUnhandled(string source, Exception ex)
+    {
+        try
         {
-            var logPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyWeave", "Logs", "crash_startup.log");
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-                File.WriteAllText(logPath, "STARTUP CRASH:\n" + ex.ToString());
-            }
-            catch { }
-            throw;
+            var dir = Path.GetDirectoryName(CrashLogPath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            File.AppendAllText(CrashLogPath,
+                $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z] [{source}] {ex}{Environment.NewLine}");
         }
+        catch { }
     }
 }

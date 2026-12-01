@@ -108,10 +108,9 @@ public class EndToEndAcceptanceTests
         Assert.NotNull(temp);
         Assert.Equal("283.15", temp);
 
-        // Cloud Layers: SCT015, BKN030, OVC050
-        // Cloud Layers: SCT015, BKN030, OVC050 will merge into 1 thick layer due to overlap
+        // Cloud Layers: SCT015, BKN030, OVC050 must all be preserved as distinct decks (never collapsed to 1)
         var xmlCloudLayers = doc.Descendants("CloudLayer").ToList();
-        Assert.Single(xmlCloudLayers);
+        Assert.Equal(3, xmlCloudLayers.Count);
         
         // Wind: 210 at 15 knots, gusting 25
         var xmlWindLayers = doc.Descendants("WindLayer").ToList();

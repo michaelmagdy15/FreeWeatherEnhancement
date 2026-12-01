@@ -3,6 +3,10 @@ namespace SkyWeave.Core.Models;
 public class MetarData
 {
     public string StationId { get; set; } = string.Empty;
+    public string? StationName { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+    public double? ElevationMeters { get; set; }
     public DateTime ObservationTime { get; set; }
     public double WindDirectionDegrees { get; set; }
     public double WindSpeedKnots { get; set; }

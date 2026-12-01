@@ -11,6 +11,10 @@ public class MetarDecoder
         var data = new MetarData
         {
             StationId = metar.GetProperty("icaoId").GetString() ?? string.Empty,
+            StationName = metar.TryGetProperty("name", out var nameProp) && nameProp.ValueKind == JsonValueKind.String ? nameProp.GetString() : null,
+            Latitude = metar.TryGetProperty("lat", out var latProp) && latProp.ValueKind == JsonValueKind.Number ? latProp.GetDouble() : null,
+            Longitude = metar.TryGetProperty("lon", out var lonProp) && lonProp.ValueKind == JsonValueKind.Number ? lonProp.GetDouble() : null,
+            ElevationMeters = metar.TryGetProperty("elev", out var elevProp) && elevProp.ValueKind == JsonValueKind.Number ? elevProp.GetDouble() : null,
             RawText = metar.TryGetProperty("rawOb", out var raw) ? raw.GetString() ?? string.Empty : string.Empty,
             FlightCategory = metar.TryGetProperty("fltCat", out var cat) ? cat.GetString() ?? string.Empty : string.Empty
         };
@@ -86,7 +90,7 @@ public class MetarDecoder
     {
         var data = new MetarData { RawText = rawText };
 
-        var station = Regex.Match(rawText, @"(?<![A-Z0-9])([A-Z]{4})(?=\s)")
+        var station = Regex.Match(rawText, @"(?<![A-Z0-9])(?!(?:METAR|SPECI|AUTO|CORR?|AMD)\b)([A-Z]{4})(?=\s)")
             .Groups[1].Value;
         data.StationId = station;
 

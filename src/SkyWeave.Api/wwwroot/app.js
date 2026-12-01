@@ -29,6 +29,7 @@
   const elSimPulse = document.getElementById('simPulse');
   const elSimStatusText = document.getElementById('simStatusText');
   const elModeBadge = document.getElementById('modeBadge');
+  const elOpModeSelect = document.getElementById('opModeSelect');
   const elBtnFreeze = document.getElementById('btnFreeze');
   const elAnchorBadge = document.getElementById('anchorBadge');
   const elNetworkBadge = document.getElementById('networkBadge');
@@ -1852,13 +1853,93 @@
     } catch { }
   };
 
+  // Source Health & Offline Egypt Quick Toggle
+  // =========================================================================
+  async function pollSourceHealth() {
+    const strip = document.getElementById('sourceHealthStrip');
+    if (!strip) return;
+    try {
+      const res = await fetch('/api/sources/health');
+      if (!res.ok) return;
+      const entries = await res.json();
+      if (!Array.isArray(entries) || entries.length === 0) {
+        strip.innerHTML = '';
+        return;
+      }
+      strip.innerHTML = entries.slice(0, 5).map(e => {
+        const stateName = typeof e.state === 'number'
+          ? (['unknown', 'ok', 'degraded', 'offline'][e.state] || 'unknown')
+          : String(e.state || 'unknown').toLowerCase();
+        const shortName = String(e.sourceName || '')
+          .replace('Open-Meteo Winds', 'OPENMETEO')
+          .replace('AWC METAR', 'METAR')
+          .replace('AWC TAF', 'TAF')
+          .replace('AWC SIGMET', 'SIGMET')
+          .replace('Blitzortung', 'BLITZ')
+          .replace('RainViewer Tiles', 'TILES')
+          .replace('RainViewer', 'RADAR');
+        const ms = e.latencyMs > 0 ? ` ${e.latencyMs}ms` : '';
+        const errTitle = e.lastError ? ` title="${String(e.lastError).replace(/"/g, '&quot;')}"` : '';
+        return `<span class="sh-chip sh-${stateName}"${errTitle}><span class="sh-dot"></span>${shortName}${ms}</span>`;
+      }).join('');
+    } catch { }
+  }
+
+  function wireEgyptOfflineToggle() {
+    if (elOpModeSelect) {
+      elOpModeSelect.addEventListener('change', async () => {
+        try {
+          const res = await fetch('/api/mode', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: elOpModeSelect.value })
+          });
+          if (res.ok && elModeBadge) {
+            const data = await res.json();
+            elModeBadge.textContent = data.badge || elOpModeSelect.value;
+          }
+        } catch { }
+      });
+      fetch('/api/mode').then(r => r.ok ? r.json() : null).then(data => {
+        if (data && data.mode) {
+          elOpModeSelect.value = data.mode;
+          if (elModeBadge && data.badge) elModeBadge.textContent = data.badge;
+        }
+      }).catch(() => {});
+    }
+
+    const btn = document.getElementById('btnOfflineEgypt');
+    if (!btn) return;
+    btn.addEventListener('click', async () => {
+      try {
+        btn.disabled = true;
+        const activeRes = await fetch('/api/offline/active');
+        const activeData = activeRes.ok ? await activeRes.json() : null;
+        if (activeData && activeData.isOfflineMode) {
+          await fetch('/api/offline/deactivate', { method: 'POST' });
+          btn.classList.remove('active');
+          btn.textContent = 'EGYPT OFFLINE';
+        } else {
+          await fetch('/api/offline/preset/egypt');
+          btn.classList.add('active');
+          btn.textContent = 'EGYPT ACTIVE';
+        }
+        pollStatus();
+        fetchEfbData(false);
+      } catch { }
+      finally { btn.disabled = false; }
+    });
+  }
+
   // =========================================================================
   // INITIALIZATION
   // =========================================================================
   function init() {
     setupEvents();
+    wireEgyptOfflineToggle();
     initRadar();
     pollStatus();
+    pollSourceHealth();
     pollFreeze();
     fetchEfbData(true);
     fetchSynopticData();
@@ -1869,6 +1950,7 @@
     // Poll status and EFB data periodically every 5 seconds
     pollIntervalId = setInterval(() => {
       pollStatus();
+      pollSourceHealth();
       pollFreeze();
       fetchEfbData(false);
       fetchSynopticData();

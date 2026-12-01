@@ -66,6 +66,16 @@ public class WeatherState
     /// Fortuin &amp; Kelder 1998 ozone column T14, and 32-slice cloud anchor profile).
     /// </summary>
     public AtmosphereModState? Atmosphere { get; set; }
+
+    /// <summary>
+    /// Active NHC tropical cyclones relevant for global map overlays and hazard briefings.
+    /// </summary>
+    public List<TropicalCyclone> ActiveCyclones { get; set; } = new();
+
+    /// <summary>
+    /// Pre-fetched destination station briefing summary when approaching within 100 NM.
+    /// </summary>
+    public string? DestinationWeatherSummary { get; set; }
 }
 
 public enum PrecipitationType

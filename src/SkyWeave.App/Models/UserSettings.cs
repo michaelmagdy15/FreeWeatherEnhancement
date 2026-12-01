@@ -29,6 +29,11 @@ public class UserSettings
     public bool AutoFreezeOnApproach { get; set; } = true;
     public string SimBriefPilotId { get; set; } = string.Empty;
     public bool AutoLoadSimBriefAtLaunch { get; set; } = false;
+    public string ManualOriginIcao { get; set; } = string.Empty;
+    public string ManualDestinationIcao { get; set; } = string.Empty;
+    public double ManualCruiseAltitudeFt { get; set; } = 32000;
+    public bool RouteAutoRefreshEnabled { get; set; } = true;
+    public int RouteRefreshIntervalMinutes { get; set; } = 20;
     public string PressureUnit { get; set; } = "inHg"; // "inHg" | "hPa"
     public string TemperatureUnit { get; set; } = "C"; // "C" | "F"
     public string WindSpeedUnit { get; set; } = "kt"; // "kt" | "m/s" | "km/h"
@@ -46,4 +51,10 @@ public class UserSettings
     public string AirmateUsername { get; set; } = string.Empty;
     public string AirmatePassword { get; set; } = string.Empty;
     public string MsfsPlannerUrl { get; set; } = "https://planner.flightsimulator.com/";
+
+    // Wave 2 Operation Modes, Motion Profiles & Seasonal Optics
+    public string OperationMode { get; set; } = "LivePreset"; // "LivePreset" | "SkyWeaveDirect" | "AtmosphereOnly"
+    public bool AutoSeasonalAtmosphere { get; set; } = true;
+    public bool GenerateBoundaryFogLayer { get; set; } = true;
+    public SkyWeave.Core.Models.MotionProfileConfiguration MotionProfiles { get; set; } = new();
 }

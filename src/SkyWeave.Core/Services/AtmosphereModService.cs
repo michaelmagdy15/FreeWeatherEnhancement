@@ -703,10 +703,14 @@ public class AtmosphereModService
 
     private readonly string _dataFolder;
     private readonly string _tunablesPath;
+    private readonly string _seasonalPresetsPath;
 
     public string DataFolder => _dataFolder;
     public string TunablesFilePath => _tunablesPath;
     public AtmosphereModTunables CurrentTunables { get; private set; } = new();
+    public bool AutoSeasonalEnabled { get; set; } = true;
+    public AtmosphereSeason ActiveSeason { get; private set; } = AtmosphereSeason.Spring;
+    public AtmosphereTimeOfDay ActiveTimeOfDay { get; private set; } = AtmosphereTimeOfDay.Daytime;
 
     public AtmosphereModService(string? customDataFolder = null)
     {
@@ -714,6 +718,7 @@ public class AtmosphereModService
             ? customDataFolder
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AtmosphereMod");
         _tunablesPath = Path.Combine(_dataFolder, "tunables.ini");
+        _seasonalPresetsPath = Path.Combine(_dataFolder, "seasonal-presets.json");
         LoadTunables();
     }
 
@@ -732,7 +737,7 @@ public class AtmosphereModService
                 string shadersSubdir = Path.Combine(_dataFolder, "shaders");
                 if (Directory.Exists(shadersSubdir))
                 {
-                    compiledShaderCount = Directory.GetFiles(shadersSubdir, "*.cso", SearchOption.TopDirectoryOnly).Length;
+                    compiledShaderCount = Directory.GetFiles(shadersSubdir, "*.cso", SearchOption.AllDirectories).Length;
                 }
                 compiledShaderCount += Directory.GetFiles(_dataFolder, "*.cso", SearchOption.TopDirectoryOnly).Length;
             }
@@ -949,7 +954,9 @@ public class AtmosphereModService
         {
             Directory.CreateDirectory(_dataFolder);
 
-            var defaultsIni = FindBundledAssetPath("tunables.defaults.ini");
+            var defaultsIni = FindBundledAssetPath("tunables.defaults.ini")
+                ?? FindBundledAssetPath("tunables.default.ini")
+                ?? FindBundledAssetPath("tunables.ini");
             if (defaultsIni != null && File.Exists(defaultsIni) && !File.Exists(_tunablesPath))
             {
                 File.Copy(defaultsIni, _tunablesPath, overwrite: false);
@@ -965,7 +972,7 @@ public class AtmosphereModService
             {
                 var addonDest = Path.Combine(_dataFolder, "AtmosphereMod.addon64");
                 File.Copy(addonSrc, addonDest, overwrite: true);
-                addonNote = $"AtmosphereMod 0.6.1 staged in {_dataFolder}";
+                addonNote = $"AtmosphereMod {SkyWeaveVersion.AtmosphereModVersion} staged in {_dataFolder}";
             }
 
             var installCmd = FindBundledAssetPath("Install AtmosphereMod.cmd");
@@ -980,7 +987,7 @@ public class AtmosphereModService
                         WorkingDirectory = Path.GetDirectoryName(installCmd) ?? _dataFolder,
                         UseShellExecute = true
                     });
-                    addonNote += "; launched AtmosphereMod 0.6.1 shader patcher";
+                    addonNote += $"; launched AtmosphereMod {SkyWeaveVersion.AtmosphereModVersion} shader patcher";
                 }
                 catch
                 {
@@ -988,7 +995,7 @@ public class AtmosphereModService
                 }
             }
 
-            statusMessage = $"AtmosphereMod 0.6.1 ready ({addonNote}). Live METAR haze, Fortuin-Kelder ozone & cloud anchoring active.";
+            statusMessage = $"AtmosphereMod {SkyWeaveVersion.AtmosphereModVersion} ready ({addonNote}). Live METAR haze, Fortuin-Kelder ozone & cloud anchoring active.";
             return true;
         }
         catch (Exception ex)
@@ -1028,6 +1035,123 @@ public class AtmosphereModService
         }
 
         return null;
+    }
+
+    public List<SeasonalAtmosphereSlot> LoadSeasonalPresets()
+    {
+        var map = SeasonalAtmosphereCatalog.CreateDefaults();
+        try
+        {
+            if (File.Exists(_seasonalPresetsPath))
+            {
+                var json = File.ReadAllText(_seasonalPresetsPath);
+                var saved = JsonSerializer.Deserialize<List<SeasonalAtmosphereSlot>>(json);
+                if (saved != null)
+                {
+                    foreach (var slot in saved)
+                    {
+                        map[SeasonalAtmosphereSlot.GetKey(slot.Season, slot.TimeOfDay)] = slot;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep catalog defaults if seasonal-presets.json is unreadable
+        }
+
+        return map.Values
+            .OrderBy(s => (int)s.Season)
+            .ThenBy(s => (int)s.TimeOfDay)
+            .ToList();
+    }
+
+    public bool SaveSeasonalPreset(SeasonalAtmosphereSlot slot)
+    {
+        ArgumentNullException.ThrowIfNull(slot);
+        try
+        {
+            Directory.CreateDirectory(_dataFolder);
+            var list = LoadSeasonalPresets();
+            var idx = list.FindIndex(s => s.Season == slot.Season && s.TimeOfDay == slot.TimeOfDay);
+            if (idx >= 0) list[idx] = slot;
+            else list.Add(slot);
+
+            var tmp = _seasonalPresetsPath + ".tmp";
+            var json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(tmp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(tmp, _seasonalPresetsPath, overwrite: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public AtmosphereModTunables ApplySeasonalPreset(
+        AtmosphereSeason season,
+        AtmosphereTimeOfDay timeOfDay,
+        double inCloudDensity01 = 0.0)
+    {
+        var slots = LoadSeasonalPresets();
+        var slot = slots.FirstOrDefault(s => s.Season == season && s.TimeOfDay == timeOfDay)
+                   ?? SeasonalAtmosphereCatalog.BuildDefaultSlot(season, timeOfDay);
+
+        var t = CurrentTunables.Clone();
+        SeasonalAtmosphereCatalog.ApplyToTunables(t, slot);
+
+        // Smooth in-cloud optical modulation: softens deep sunlight scatter and widens visibility slightly in light haze
+        if (inCloudDensity01 > 0.01)
+        {
+            double cloudFrac = Math.Clamp(inCloudDensity01, 0.0, 1.0);
+            t.C[5] = Math.Round(t.C[5] * (1.0 - 0.35 * cloudFrac), 4);
+        }
+
+        ActiveSeason = season;
+        ActiveTimeOfDay = timeOfDay;
+        SaveTunables(t);
+        return t;
+    }
+
+    public AtmosphereModTunables ApplyAutoSeasonalAtmosphere(
+        double latitudeDeg,
+        double longitudeDeg,
+        DateTime utcNow,
+        double inCloudDensity01 = 0.0)
+    {
+        double solarElev = AirframePhysicsCalculator.ComputeSolarElevationDegrees(latitudeDeg, longitudeDeg, utcNow);
+        var season = SeasonalAtmosphereCatalog.ClassifySeason(utcNow, latitudeDeg);
+        var tod = SeasonalAtmosphereCatalog.ClassifyTimeOfDay(solarElev, utcNow, longitudeDeg);
+        return ApplySeasonalPreset(season, tod, inCloudDensity01);
+    }
+
+    public AtmosphereModTunables ConfigureForOperationMode(SkyWeaveOperationMode mode)
+    {
+        var t = CurrentTunables.Clone();
+        t.Enabled = true;
+        t.T[0] = 1.0;
+        t.T[13] = 1.0;
+        t.C[0] = 1.0;
+
+        switch (mode)
+        {
+            case SkyWeaveOperationMode.SkyWeaveDirect:
+                t.T[15] = 1.0;
+                t.C[20] = 1.0;
+                t.C[21] = Math.Max(t.C[21], 50.0);
+                t.C[23] = 1.0;
+                break;
+            case SkyWeaveOperationMode.AtmosphereOnly:
+                t.T[15] = 1.0;
+                t.C[20] = 0.0; // Leave MSFS Live Weather / 3rd-party clouds completely untouched
+                break;
+            default:
+                break;
+        }
+
+        SaveTunables(t);
+        return t;
     }
 
     private static string FormatTunableNumber(double v)

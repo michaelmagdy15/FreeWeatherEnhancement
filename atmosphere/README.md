@@ -39,7 +39,9 @@ rendering, and consists of several components:
 - **METAR passing.** MSFS 2024 gives the METARs of its live weather only to
   JavaScript running inside the sim, not to add-ons like this one. A small
   EFB app, included with the mod, fetches them and passes them on. They drive
-  the haze and the cloud forming.
+  the haze and the cloud forming. The same app shows how the weather is
+  drawn, holds the mod's settings and your presets, and has
+  **Community Presets**, where pilots share theirs.
 
 > **Use at your own risk.** AtmosphereMod is an unofficial, experimental mod,
 > provided as is, without any warranty. It has been developed and tested on a
@@ -54,7 +56,8 @@ https://github.com/tomwhoca/AtmosphereMod#screenshots
 
 ## What it does
 
-Ctrl+Shift+F9 switches between the mod and stock at any time, for comparison.
+Ctrl+Shift+F9 switches between the mod and stock at any time, for comparison
+(another key if you choose one: [Hotkeys](#hotkeys)).
 The settings named below are in `tunables.ini` ([Settings](#settings)).
 
 ### Haze
@@ -92,13 +95,22 @@ What it can do:
   - A station's new report fades in over five minutes.
   - Stations whose METAR gives no visibility don't count for the haze, and a
     report hours older than the others (a station that stopped reporting) is
-    ignored.
+    ignored. A METAR gives only the day of the month, so each report is
+    dated by the sim's clock: a station's report from last month isn't taken
+    for a new one.
   - "10 km or more" (9999, CAVOK) next to a station reporting less is taken
     as just over 10 km. Far from such stations it's estimated from the air
     mass and humidity.
 
   With `T15 = 0`, the nearest METAR alone sets the haze everywhere, smoothed
   over about 30 seconds.
+- **Haze strength** (`T16`). A setting under **Haze from METAR** on the app's
+  Sky & Haze page, for when the reported haze looks too strong or too weak to
+  you:
+  - 100 % is what the reports say. 50 % makes the haze half as thick, so the
+    visibility about doubles; 200 % makes it twice as thick.
+  - It changes the amount of haze, not the layer's height or its colour.
+  - It doesn't change the sim's own fog and mist.
 - **The same haze everywhere.** It applies to:
   - the sky;
   - the terrain and buildings;
@@ -176,6 +188,12 @@ What it can do, inside MSFS's own cloud renderer:
   - with them on, it is traced from the sim's ray-tracing scene;
   - its edges soften with distance, as the sun's disc blurs them.
 - **Crisper cloud edges** (`C8`, off by default).
+- **Sun-facing cloud sides** (`C36`, off by default). Light on the sides of
+  clouds that face the sun, worked out as real, thick cloud reflects it:
+  - it fades out where another cloud shades the spot;
+  - it takes the colour of the sim's sunlight, so it turns warm with a low
+    sun;
+  - it goes best with the powder effect (`C6`) at 0.
 
 What it can't do:
 - The clouds' shapes, their resolution and the way MSFS steps through them
@@ -207,8 +225,20 @@ What it can do:
     cloud top or passing a cloud's edge doesn't break the fog into bands and
     blocks (MSFS draws its clouds at a reduced resolution, and in steps of
     20 m near the aircraft).
+  - It starts at the reported cloud base. With live weather that's the
+    nearest METAR's (within 50 km): its lowest layer, the vertical visibility
+    of an obscured sky, or 5,000 ft when it reports none below that. With a
+    weather preset or a weather engine such as Active Sky, it's the base of
+    the lowest layer the sim was given. MSFS stores its clouds in height steps
+    that are 80–110 m thick near the ground, so a low deck can start well below
+    the reported base: under an overcast at 400 ft, some 30 m above the
+    runway. Below the reported base it stays as MSFS draws it, so the
+    visibility under the deck is the METAR's. Above it, in the deck, the fog
+    applies.
   - `C33` is the visibility inside a dense cloud, in metres (10 by default;
-    thinner parts of a cloud allow more); 0 turns it off.
+    thinner parts of a cloud allow more); 0 turns it off. A hotkey can switch
+    it off for now, when it shows just below a cloud, and on again: choose
+    one on the app's Keys page ([Hotkeys](#hotkeys)).
   - **Turn off other in-cloud effects:** add-ons that simulate flying
     through clouds, such as TriTriSim GFX's wing fade effect or CloudSurf
     (flightsim.to), will most likely conflict with the mod's denser clouds.
@@ -247,7 +277,18 @@ What it can do:
     across, which look like popcorn under solid cloud bases.
   - The mod fades them out toward each cloud's base, so bases are flat and
     tops keep their billows.
-  - Optionally it adds finer billows on the tops (`C30`, off by default).
+  - Optionally it adds finer billows on the tops (`C30`, off by default). They
+    switch off the rising air of varied cloud tops (below).
+- **Varied cloud tops** (`C37`, on by default, `tunables.ini` only):
+  - MSFS's weather gives a whole region one cloud layer, and every cloud in it
+    ends at the same height, so the layer looks cut off flat, like a slice of
+    cake.
+  - Real air doesn't rise the same everywhere. The mod gives each place its
+    own lift: where the air rises more, clouds grow taller, by up to about
+    2.5 km, and tops round off instead of ending in a flat cut.
+  - Flat decks, and the clouds above them, keep their flat tops.
+  - It shapes the clouds where the sim builds them, so their shadows match.
+  - `C37 = 1` keeps only the rounded tops, and `C37 = 0` gives the sim's own.
 - **METAR anchoring** (`C20`, `C21`, live weather). Near weather stations, the
   sim's clouds are pulled toward the layers the METARs report:
   - **What follows the report:** the cover (FEW, SCT, BKN, OVC), the base
@@ -260,7 +301,9 @@ What it can do:
   - **Several stations at once:** up to 8 stations are blended by distance,
     and stations ahead of you are looked up before you get there.
   - **Gradual changes:** a new station fades in over 3 minutes, and a new
-    report crossfades over 5 minutes.
+    report crossfades over 5 minutes. After a jump (a new flight, a
+    teleport, or a change of the sim's time) the new weather applies at once
+    instead.
 - **Thunderstorms** (`C32`, live weather, experimental, off by default). MSFS's
   live weather has no thunderstorm clouds: its heaviest rain falls from the
   same flat-topped deck as the drier cloud around it. With this on, the mod
@@ -290,13 +333,18 @@ What it can't do:
 - **Only what a METAR can see.** Above about 12,000 ft over the station (5,000
   ft with CAVOK or NSC, or the top of an overcast), the sim's own clouds stay.
   Far from any station, the sim's own weather shows.
+- **Less rain near stations.** MSFS makes its rain, and the weather radar's
+  picture, from the clouds it has. Where the anchoring gives thinner cloud
+  than the sim had, the rain and the radar thin out with it, even when the
+  report has rain or a thunderstorm. With **Clouds follow the METARs** at 0
+  on the app's Clouds page (`C20 = 0`), the sim's rain is back.
 - **Live weather only.** Weather presets and third-party weather engines (such
   as Active Sky) keep their own cloud layers.
 - **Experimental.** Shapes and transitions can look wrong in some weather.
   `C20 = 0` switches the anchoring off.
 - **Thunderstorms are visual only.** The aircraft doesn't feel them (no
   turbulence, updrafts or downdrafts), there is no lightning of their own, and
-  the weather radar shows the sim's own rain. Over oceans and remote areas
+  the weather radar doesn't show them. Over oceans and remote areas
   without stations they form only under very heavy rain.
 
 ### METAR passing
@@ -310,11 +358,14 @@ add-on outside the sim can't read them directly.
 - The app is called "AtmosphereMod" and is installed into your Community
   folder.
 - It runs in the background on every aircraft's tablet (EFB) from the start
-  of the flight. You don't need to open it for the METARs; opening it shows the
-  mod's settings (see [Settings](#settings)), its status and the last METAR it
-  passed on.
+  of the flight. You don't need to open it for the METARs; opening it shows
+  how the weather is drawn, the mod's status and its settings
+  ([The EFB app](#the-efb-app)).
 - When the add-on asks, it fetches a METAR from the sim and sends it to the
   add-on over the sim's CommBus, through SimConnect.
+- At most once a day it asks GitHub for the version of the mod's latest
+  release, so its Home page can tell you when a newer one is out. That request
+  is all ([Privacy](#privacy)).
 
 **Which METARs.**
 - Every minute: the METAR nearest the aircraft, for the haze and the clouds.
@@ -324,6 +375,17 @@ add-on outside the sim can't read them directly.
   haze has stations all around.
 - For each new station, the add-on asks SimConnect for the station's position
   and elevation.
+- After a jump (a new flight, a teleport) or a change of the sim's time (live
+  weather to historical and back), all of them at once, 1 s apart, and the new
+  weather applies at once: the stations, their clouds and the haze, without the
+  usual fades.
+
+**Historical weather.** The sim gives the METARs of its own time, so the haze
+and the clouds follow historical weather too. Each report is dated by the
+sim's clock (a METAR gives only the day of the month). When the sim's time is
+changed in flight, by more than an hour either way, the mod starts over with
+the METARs of the new time, and reports of the old time that still come in are
+ignored.
 
 These are the sim's own METARs, describing the same weather MSFS renders. No
 outside weather service or Active Sky is involved. Everything the add-on does
@@ -363,7 +425,9 @@ So far the mod has been tested on one PC only:
 
 Nothing is known yet about other systems. If you try it, please report how it
 went, whether it works or not, on the
-[issues page](https://github.com/tomwhoca/AtmosphereMod/issues). Include your
+[issues page](https://github.com/tomwhoca/AtmosphereMod/issues). For how fast
+it runs, the EFB app's [performance report](#performance-report) measures it and sends
+the result with your system's details. Include your
 graphics card and driver version, Windows version, and whether you run the MS
 Store or Steam version. Systems that have been reported will be added here.
 
@@ -420,10 +484,22 @@ can't break the sim.
 
 ### With OptiShade
 
+OptiShade 1.0's Components page installs AtmosphereMod for you: it fetches
+the release from this repository's
+[releases](https://github.com/tomwhoca/AtmosphereMod/releases) and runs the
+same installer. With an older OptiShade, run `Install AtmosphereMod.cmd` as
+usual, also for each update.
+
 [OptiShade](https://github.com/GamingWithGravy/OptiShade) brings its own
 ReShade: a `ReShade64.dll` that OptiShade's own `dxgi.dll` or `winmm.dll`
-loads. The installer accepts that ReShade too. **Users have reported it
-working:**
+loads. The installer accepts that ReShade too.
+
+**Tested here** (November 2026, RTX 5080, MS Store version): OptiShade 0.21.6
+(its ReShade 6.8.0.73) and OptiShade 1.0 (ReShade 6.8.0.1240). The add-on
+loads, and the EFB app and its performance report work.
+Performance reports from users with OptiShade 1.0 show the mod running too.
+
+**Users have reported it working:**
 - OptiShade 0.21.4 Stable (its ReShade 6.8.0.73), on an RTX 5070 Ti with the
   MS Store version: the add-on loaded, the EFB app showed the METARs,
   Ctrl+Shift+F9 switched the mod, and OptiShade's own effects kept working;
@@ -432,12 +508,7 @@ working:**
 - OptiShade 0.21.2 with AtmosphereMod 0.5.1, with the user's OptiShade
   presets.
 
-It hasn't been tested here: when it was added (October 2026), OptiShade had no
-release available to download. Compatibility with OptiShade 1.0 will be tested
-and confirmed once it's out.
-
-If you already have OptiShade installed, you're welcome to try it, and please
-report how it went on the
+If you use OptiShade, please report how it went on the
 [issues page](https://github.com/tomwhoca/AtmosphereMod/issues), whether it
 works or not:
 - Run `Install AtmosphereMod.cmd` as usual. It tells you when it has found
@@ -454,47 +525,91 @@ works or not:
   also recolour the haze and sky the mod draws. Switch them off to see the
   mod on its own.
 
+### With RenoDX
+
+The [RenoDX HDR mod for MSFS 2024](https://www.nexusmods.com/microsoftflightsimulator2024/mods/26)
+stops working next to AtmosphereMod: its shader replacements fail, with
+`Params not created` in `ReShade.log`. Both mods add inputs to the sim's shaders
+under the same label (register space 50). If you use RenoDX, install
+AtmosphereMod with a parameter that moves its inputs to another label: run
+`Install AtmosphereMod.cmd --renodx` from Command Prompt, in the folder you
+unzipped.
+
+- If you don't use RenoDX, you don't need this.
+- Installing again keeps it, so updates need no parameter. To go back, run
+  `Install AtmosphereMod.cmd --no-renodx`.
+- It sets `RegisterSpace` in `ReShade.ini`. Don't change that line by hand: the
+  shaders have to be patched with the same value, or they stay stock.
+- A user reported that moving the label makes both mods work, on version 0.5.1.
+  I haven't tried it with RenoDX myself.
+
 ## Using it
 
-All hotkeys use **Ctrl+Shift**:
+### The EFB app
 
-| Key | Action |
-|---|---|
-| F9 | switch between the mod and stock |
-| F10 | reload the settings (`tunables.ini`) and shaders, without restarting |
-| F11 | write a diagnostic capture (useful for bug reports) |
+The mod's app, **AtmosphereMod**, is on your EFB tablet. It runs in the
+background from the start of every flight, passing the sim's METARs to the
+add-on ([METAR passing](#metar-passing)). Open it to see how the weather is
+drawn and to change the mod's settings. Its pages are **Home**,
+**Sky & Haze**, **Clouds**, **Presets**, **Keys** and **Tools**.
+
+- **The mod's switch**, at the top right, switches between the mod and stock,
+  as Ctrl+Shift+F9 does.
+- **The preset**, beside each page's title, is the one your settings come
+  from. Once you change a setting it says **Unsaved**: **Save** writes your
+  changes into that preset, and **Undo** (two taps) goes back to it. With no
+  preset active, **Save as …** takes you to the Presets page.
+- **Appearance**, on the Tools page: **Auto** is light by day in the sim, and
+  dark at dawn, dusk and night, when a bright tablet would dazzle you. Or
+  always **Dark** or **Light**.
+- After an update, **What's New** opens once with the new version's changes.
+  When a newer release is out, Home's **Add-on** tile says so and links to it.
+
+**Home** shows the mod at a glance:
+- **Weather Now**: the weather as the mod draws it. First the visibility: the
+  reported one, with the haze that the METARs make (its kind and the
+  humidity). Where the report is open-ended ("10 km or more"), the haze's own
+  estimate of how far you can see takes its place. Then the reported clouds
+  and how they're drawn (anchored to the reports near stations, or the sim's
+  own), the wind, temperature, pressure and weather, and the METAR itself.
+- **Flight category**: a scale from **LIFR** to **VFR** marks the METAR's,
+  in its usual colour (LIFR magenta, IFR red, MVFR blue, VFR green). The
+  worse of the ceiling (the lowest broken or overcast layer) and the
+  visibility decides: LIFR below 500 ft or 1 mile, IFR below 1,000 ft or
+  3 miles, MVFR up to 3,000 ft or 5 miles, VFR above. The scale fills up to
+  where the weather is, from zero visibility (0 %) to CAVOK (100 %).
+- **Add-on**: **Connected**, with its version. If the add-on in the sim
+  doesn't answer within 20 seconds, the tile turns red and says
+  **No answer**; its **Troubleshooting** button opens
+  [that section](#the-efb-app-says-no-answer).
+- **METAR Link**: **Live** while the app passes METARs on, **Failed** in red,
+  with the reason, when it can't.
+- **Presets**: tap one to load it. **Manage presets** and
+  **Community Presets** open the Presets page.
+- **About This Mod**, with **Buy me a coffee** and **PayPal**.
 
 ### Settings
 
-The main settings are in the **AtmosphereMod app on your EFB tablet**, as
-switches and sliders in four tabs: Haze, Sky & light, Cloud lighting and Clouds.
-Changes apply at once and are saved to `tunables.ini`. While the haze comes
-from the METAR, the manual haze sliders are greyed out and show what the METAR
-set. Hover over a setting's name for an explanation of what it does. The app's
-"Reload tunables.ini" button does what Ctrl+Shift+F10 does.
+The **Sky & Haze** and **Clouds** pages hold the main settings. Each page
+starts with its main switch, **Mod Atmosphere** or **Mod Clouds**, which turns
+that part of the mod on or off; the settings follow in sections. Changes apply
+at once and are saved to `tunables.ini`.
 
-**Presets.** The app's fifth tab saves all your settings (every value in
-`tunables.ini`, also the ones the app doesn't show) under a name, and loads
-them again:
-- The tab shows the active preset, and marks it **unsaved changes** once you
-  change a setting. **Save changes** writes them into that preset. Settings that
-  match no preset show as **unsaved settings**.
-- Loading a preset while your settings aren't saved asks first: save them, or
-  tap Load again to discard them.
-- **Default** is the mod's own settings, renewed at every install. It can be
-  loaded but not replaced or deleted.
-- Replacing or deleting a preset takes a second tap.
-- **Import from a file** opens a Windows file window in front of the sim
-  (Downloads at first): pick a preset someone shared, and it's added to the list
-  under its file's name, never over one of yours. In VR, the window is on your
-  desktop monitor.
-- A preset without some settings (one from an older version of the mod, say)
-  names them when you load it, and asks whether to fill them in with the mod's
-  defaults or with your current values. They're added to the preset, so it asks
-  only once.
-- Presets are in `%LOCALAPPDATA%\AtmosphereMod\presets`, one `.ini` file each,
-  in the same format as `tunables.ini`. Installing again keeps your own presets
-  and `tunables.ini`, and adds a new version's new settings to them.
+- A **value bar** shows a setting's value: drag or tap along it, or step it
+  with − and + (hold them down to keep going).
+- **ⓘ** beside a setting's name opens its description below the row: what
+  happens in reality, and what the setting does.
+- **↺** beside it puts the default back. It shows only while the setting
+  differs from its default.
+- A greyed setting says why it has no effect now: its main switch is off, for
+  example, or the METARs set it. While the haze comes from the METARs, the
+  **Manual Haze** settings show the METAR's values, and **Haze strength**
+  scales the haze (100 % is as reported).
+- **Thunderstorms** carries a lab mark: it's a highly experimental feature.
+- **Reset this page**, at the bottom, puts the page's settings back to the
+  defaults. On the Tools page, **Reset all settings** does it for every
+  setting, and **Reload tunables.ini** reads the file again after you've
+  edited it, as Ctrl+Shift+F10 does.
 
 Every setting, including the ones the app doesn't show, is in `tunables.ini`,
 where each one is explained; edits there take effect with Ctrl+Shift+F10. The
@@ -508,11 +623,14 @@ ones you're most likely to touch:
 | `T8` | sky colours: 0 = the sim's (ARPC), 1 = fitted to the full spectrum |
 | `T14` | ozone in Dobson units: 0 = by season and latitude, or a fixed amount |
 | `T15` | haze from all the stations around (1), or from the nearest METAR only (0) |
+| `T16` | haze strength with `T13` = 1: 1 = as reported, 0.5 half as thick, up to 2 |
 | `C22` | daylight white balance (0 = off, 1 = on) |
 | `C0` | cloud lighting: 0 = stock, 1 = the mod |
 | `C1`, `C2` | silver lining: how tight around the sun, how strong |
 | `C9` | glory strength (0 = off) |
 | `C12` | darkness of your aircraft's shadow on the clouds (0 = off) |
+| `C36` | sun-facing cloud sides (0 = off, up to 1); best with `C6`, the powder effect, at 0 |
+| `C37` | varied cloud tops: 2 = by rising air (default), 1 = rounded tops only, 0 = the sim's |
 | `C16`, `C17` | cloud thickness (0 = the sim's) and how solid the bases are |
 | `C33`, `C34` | visibility inside clouds, around your aircraft (m; 0 = the sim's), and its structure |
 | `C19` | thickness of high, icy clouds (cirrus) |
@@ -521,6 +639,149 @@ ones you're most likely to touch:
 | `C24`–`C27` | thickness of stratocumulus, stratus, altocumulus and altostratus (share of `C16`) |
 | `C28` | smooth, flat cloud bases (0 = the sim's puffs) |
 | `C32` | thunderstorms (experimental): 0 = off, 1 = on |
+
+### Presets
+
+A preset is all your settings under a name: every value in `tunables.ini`,
+also the ones the app doesn't show. On the **Presets** page:
+- **Save Your Settings**: type a name and tap **Save**. A name that's taken
+  asks for a second tap before it replaces that preset.
+- **Your Presets** lists them, with **Load**, **Share**
+  ([Community Presets](#community-presets)) and **Delete** (two taps).
+  Loading while your settings aren't saved also takes a second tap, as your
+  changes would be lost.
+- **Default** is the mod's own settings, renewed at every install. It can be
+  loaded but not replaced or deleted.
+- **Import from a file** opens a Windows file window in front of the sim
+  (Downloads at first): pick a preset someone shared, and it's added to the
+  list under its file's name, never over one of yours. In VR, the window is on
+  your desktop monitor.
+- A preset without some settings (one saved with an older version of the mod)
+  says so. Loading it asks whether to fill them in with the mod's defaults or
+  with your current values; they're added to the preset, so it asks only once.
+- Presets are in `%LOCALAPPDATA%\AtmosphereMod\presets`, one `.ini` file each,
+  in the same format as `tunables.ini`. Installing again keeps your own presets
+  and `tunables.ini`, and adds a new version's new settings to them.
+
+### Community Presets
+
+Presets other pilots share, at the end of the Presets page (Home's
+**Community Presets** button takes you there).
+
+- **Browse** them ten at a time. The icons in the heading search names,
+  authors and descriptions, sort the list (**Newest**, **Most added**, **A–Z**)
+  and choose versions. **Compatible versions** comes first: presets made with
+  a version that has the same settings as yours. Presets from other versions
+  are marked. One that lacks some of your settings gets the mod's defaults for
+  them when you add it, and settings your version doesn't know are left out.
+- Each preset shows its author, the version it was made with, how often it was
+  added, and **What it changes in your settings** (folded).
+- **Add to my presets** puts it into Your Presets (with a number if the name
+  is taken); load it from there.
+- **Share** one of yours from Your Presets: give it a name, your name or a
+  username as the author (required), and a short description if you like. It's
+  public at once. Up to five shares a day. A preset saved before some settings
+  existed has to be loaded once first, so it has them all.
+- **Update or unshare** it later, from the PC you shared it from. Your Presets
+  marks it **SHARED**, and the list marks it **YOURS**, with **Update** and
+  **Unshare**. Sharing that preset again offers to update the shared one
+  instead; it keeps its place in the list and how often it was added. Another
+  PC can't change it ([Privacy](#privacy)).
+- I remove presets that don't belong there.
+
+### Hotkeys
+
+The mod's keys in the sim, unless you change them on the app's **Keys** page:
+
+| Key | Action |
+|---|---|
+| Ctrl+Shift+F9 | switch between the mod and stock |
+| Ctrl+Shift+F10 | reload the settings (`tunables.ini`) and shaders, without restarting |
+| Ctrl+Shift+F11 | write a diagnostic capture (useful for bug reports) |
+| Ctrl+Shift+F12 | log the GPU time of each draw (for performance questions) |
+| none | switch the fog inside clouds off for now, and on again |
+
+On the app's **Keys** page, tap **Change** next to an action, then press the
+new keys in the sim within 15 seconds: F1 to F12 with any of Ctrl, Shift and
+Alt, or a letter or digit with Ctrl or Alt. **Clear** leaves the action
+without a key, and **Default** puts back the one above. The keys are kept in
+`%LOCALAPPDATA%\AtmosphereMod\hotkeys.ini`, which installing again keeps; they
+aren't part of presets.
+
+The in-cloud fog key is for when the fog shows just below a cloud: it switches
+[Fly-through clouds](#cloud-forming-very-experimental) off without changing
+your setting. The fog is on again with the same key, with **Switch it on** at
+the top of the app, or at the next start.
+
+If another ReShade add-on uses the same keys, pressing them does both. Glass
+Cockpit DLSS Fix (one of OptiShade's components) uses Ctrl+Shift+F9 and
+Ctrl+Shift+F11 by default, for its overlay and a green tint on the screens.
+While it's loaded, the Keys page tells you where its keys are the mod's.
+Give one of the two other keys: on this page, or in that add-on's own tab in
+the ReShade overlay.
+
+### Performance report
+
+The **Performance Report** tile on the Tools page measures what the mod costs
+on your PC and, if you want, sends me the result, so I can see which systems
+it runs well on and which it doesn't:
+1. Find a view with clouds (most of the mod's cost is in them) and hold it
+   still: pause the sim or slew. Keep other windows off the sim meanwhile.
+2. Tap **Open** on the tile, then **Start**. For about 36 seconds the mod
+   switches itself on, off and on again while the add-on times the frames:
+   the frame rate, and how long the GPU works on each frame. **Stop**, the
+   mod's on/off key (Ctrl+Shift+F9) or the app's own switch stops it;
+   afterwards the mod is as it was.
+3. The app shows the result: the frame rate and the GPU's time per frame, with
+   and without the mod. Where the frame rate is capped (V-Sync, a 60 Hz
+   screen, a frame limit, frame generation), it comes out the same both ways,
+   and the GPU time shows the cost. It also counts how many of the mod's
+   shaders ran: if none did, the mod isn't working on your PC, and the app
+   says so. Then it shows everything that would be sent: the graphics
+   card, driver, CPU, memory and Windows version, the sim's version (MS Store
+   or Steam, and its version number, such as 1.9.24.0), its own graphics
+   settings (from its `UserCfg.opt`: anti-aliasing and upscaling, frame
+   generation, render scaling, cloud quality, ray-traced shadows), how ReShade
+   is loaded and which other add-ons and effects run, the mod's settings that
+   differ from the defaults, the METAR and your altitude. Add how the mod runs
+   for you and, if you like, your username on GitHub or flightsim.to (if I
+   asked you for a report, that's how I find yours), and tap **Send**.
+   Nothing is sent before.
+
+What's sent, and where: [Privacy](#privacy).
+
+## Privacy
+
+The mod works on your PC. It goes online only for these, and this is what goes
+where:
+
+- **Update check.** At most once a day, the EFB app asks GitHub's API for the
+  version of the mod's latest release. Nothing else is sent.
+- **Community Presets.** The list comes from the mod's own small server, a
+  Cloudflare Worker (`atmospheremod-presets.tomwhoca.workers.dev`). Browsing
+  sends nothing but the requests. Sharing or updating a preset sends what's
+  published: its name, the author and description you type, its settings
+  (haze, sky and clouds) and the mod's version. Adding a preset counts that it
+  was added, nothing more.
+  - Cloudflare sees your IP address, as any website's host does. The server
+    doesn't store it or log requests. For the limit on shares a day, it keeps
+    a keyed hash of your address and the day, which can't be turned back into
+    the address or matched across days.
+  - Sharing gives your PC a key to update or unshare that preset later. The
+    app keeps it with its own data in the sim; the server keeps only a hash of
+    it. On another PC, or if the sim's stored data is lost, the key is gone,
+    and that preset can't be changed from the app any more.
+- **Performance report.** Only when you tap **Send**. The report goes to a
+  Google Sheet I keep for these reports, through a small Google Apps Script
+  ([tools/perf_report_sheet.gs](tools/perf_report_sheet.gs)). Google gets your
+  IP address with it, as any website does, but the script can't see it and the
+  sheet doesn't keep it. Apart from the username you type, the report has no
+  names or file paths.
+- **Links.** **Report a Bug**, **Troubleshooting**, the release link and the
+  donation buttons open your PC's browser; the app itself sends nothing.
+
+The logs in `%LOCALAPPDATA%\AtmosphereMod\logs` stay on your PC unless you
+attach them to a report yourself.
 
 ## Uninstalling
 
@@ -535,6 +796,15 @@ Most problems come from ReShade not loading the add-on. The logs that tell:
 - `ReShade.log`, in the folder with `FlightSimulator2024.exe`;
 - `weather.log` and `install.log`, in `%LOCALAPPDATA%\AtmosphereMod\logs`.
   `weather.log` keeps adding to its end, so the last session is at the bottom.
+
+### The installer can't delete a folder
+
+Updating removes the old EFB app from your Community folder first, and
+uninstalling removes it too. If Windows refuses ("Access is denied"), the
+installer clears read-only marks and tries again. If it still can't, it names
+the folder: close the sim and any window showing that folder (an Explorer
+window, an add-on manager), or delete the folder yourself, then run the
+installer again.
 
 ### "There were errors loading some add-ons"
 
@@ -559,10 +829,14 @@ graphics devices of their own, and ReShade leaves them alone. "Errors compiling
 some effects" are about ReShade's own effects (the shader packages chosen in
 ReShade's setup), not about AtmosphereMod.
 
-### The EFB app shows "Waiting for AtmosphereMod"
+### The EFB app says "No answer"
 
-The app runs, but the add-on in the sim hasn't answered it. That's normal for
-a few seconds after a flight loads. If it stays:
+On the EFB app's Home page, the **Add-on** tile says "Waiting" while the app
+waits for the add-on in the sim, which normally answers within a second or two.
+If there's still no answer after 20 seconds, the tile turns red and says
+"No answer", and its **Troubleshooting** button opens this section. The app
+runs, but the add-on isn't answering it, most often because ReShade didn't
+load it:
 
 1. **Is ReShade running?** ReShade's banner should appear at the top of the
    screen when the sim starts, and the Home key opens its overlay. If not,
@@ -583,14 +857,16 @@ a few seconds after a flight loads. If it stays:
    | `weather feed stopped by an error: …` | A bug: please report it. |
    | No `weather feed starting` for that session, or no `weather.log` at all | The add-on didn't load: back to step 2. |
 
-4. **Connected, but still waiting:** the line at the bottom of the app's page
-   starts with "METAR link:". If it says "CommBus unavailable", the app itself
-   can't reach SimConnect. Either way, please report it.
+4. **`weather.log` looks fine, but the tile still says "No answer":** look at
+   the **METAR Link** tile beside it. "Failed" with "CommBus unavailable"
+   means the app itself can't reach the sim's CommBus, which carries its
+   messages to the add-on. Either way, please report it.
 
 ### Reporting a problem
 
-Open an issue on the
-[issues page](https://github.com/tomwhoca/AtmosphereMod/issues) and attach:
+The EFB app's **Report a Bug** button, on its Tools page, opens a new issue
+with the mod's versions filled in. Or open one on the
+[issues page](https://github.com/tomwhoca/AtmosphereMod/issues). Attach:
 - `ReShade.log`, `weather.log` and `install.log` (see above);
 - a screenshot of the problem, or of the EFB app's page;
 - your graphics card and driver version, Windows version, MS Store or Steam
@@ -603,8 +879,11 @@ Open an issue on the
   drawn like cumulus.
 - After a sim update, parts of the mod fall back to stock until it is
   re-patched.
-- DirectX 12 only. The performance cost hasn't been measured on other systems
-  yet.
+- DirectX 12 only. The performance cost hasn't been measured on many other
+  systems yet: the EFB app's [performance report](#performance-report) measures it on
+  yours.
+- A shared Community Preset can be updated or unshared only from the PC it
+  was shared from.
 - Inside a dense cloud, the aircraft's outline (a wing's edge against the
   fogged background) can flicker by a pixel or two: MSFS draws its clouds at
   a reduced resolution and rebuilds the full picture over several frames,
@@ -614,8 +893,9 @@ Open an issue on the
 ## Support the mod
 
 AtmosphereMod is free. If you like it and would like to support its
-development, you can [buy me a coffee](https://buymeacoffee.com/tomwhoca).
-Thank you!
+development, you can [buy me a coffee](https://buymeacoffee.com/tomwhoca) or
+[donate with PayPal](https://www.paypal.com/donate/?hosted_button_id=CHZN2J8XPLNJU).
+The app's **About This Mod** has the same two buttons. Thank you!
 
 ## Disclaimer
 

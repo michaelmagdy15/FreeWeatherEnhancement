@@ -1,0 +1,176 @@
+<UserControl x:Class="SkyWeave.App.Views.Pages.WeatherStudioView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,16">
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Style="{StaticResource PageTitleText}" Text="Weather Studio — Historical, Storm Hunter &amp; Sandbox" />
+                    <TextBlock Style="{StaticResource PageSubtitleText}" Text="{Binding WeatherStudio.StudioStatus}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Style="{StaticResource MetricTile}" Padding="10,6" Margin="0,0,10,0">
+                        <TextBlock Style="{StaticResource MonoValueText}" FontSize="12" FontWeight="Bold"
+                                   Text="{Binding WeatherStudio.ActiveMode}" Foreground="{StaticResource AccentCyanBrush}" />
+                    </Border>
+                    <Button Style="{StaticResource PrimaryActionButton}"
+                            Command="{Binding WeatherStudio.ReturnToLiveCommand}"
+                            Content="Return to Live Weather" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Historical ERA5 Replay + 6 Famous Historical Storms -->
+            <Border Style="{StaticResource GlassCard}" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,10" Text="ERA5 HISTORICAL REPLAY &amp; FAMOUS STORMS CATALOG" />
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="180" />
+                            <ColumnDefinition Width="180" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <DatePicker Grid.Column="0" SelectedDate="{Binding WeatherStudio.HistoricalDate}" Margin="0,0,10,0" />
+                        <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="UTC Hour:" /> <Run Text="{Binding WeatherStudio.HistoricalHourUtc, StringFormat={}{0:00}:00Z}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="0" Maximum="23" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding WeatherStudio.HistoricalHourUtc}" />
+                        </StackPanel>
+                        <Button Grid.Column="2" Style="{StaticResource PrimaryActionButton}"
+                                Command="{Binding WeatherStudio.ApplyHistoricalCommand}" Content="Inject ERA5 Archive" />
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding WeatherStudio.FamousStorms}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="3" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource MetricTile}" Margin="0,0,8,8">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" Text="{Binding Title}" />
+                                            <TextBlock HorizontalAlignment="Right" Style="{StaticResource MonoValueText}" FontSize="11" Foreground="{StaticResource AccentCyanBrush}" Text="{Binding IcaoId}" />
+                                        </DockPanel>
+                                        <TextBlock FontSize="11" Foreground="{StaticResource SeverityAmberBrush}" Margin="0,3,0,2" Text="{Binding HeadlineCondition}" />
+                                        <TextBlock FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" MaxHeight="34" Text="{Binding Description}" />
+                                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,8,0,0"
+                                                Command="{Binding DataContext.WeatherStudio.ApplyFamousStormCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                Content="Teleport &amp; Fly Event" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Extreme Weather Hunter -->
+            <Border Style="{StaticResource GlassCard}" Margin="0,0,0,14">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <TextBlock Style="{StaticResource SectionEyebrow}" Text="EXTREME WEATHER HUNTER (LIVE GLOBAL AIRPORT SCANNER)" VerticalAlignment="Center" />
+                        <Button HorizontalAlignment="Right" Style="{StaticResource PrimaryActionButton}"
+                                Command="{Binding WeatherStudio.ScanExtremeWeatherCommand}" Content="Scan Live Global Hubs" />
+                    </DockPanel>
+                    <ProgressBar IsIndeterminate="True" Height="4" Margin="0,0,0,8"
+                                 Visibility="{Binding WeatherStudio.IsScanningHunter, Converter={StaticResource BooleanToVisibility}}" />
+                    <ItemsControl ItemsSource="{Binding WeatherStudio.ExtremeChallenges}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource MetricTile}" Margin="0,0,0,6" Padding="10,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="170" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Style="{StaticResource MonoValueText}" FontWeight="Bold" FontSize="13" Foreground="{StaticResource AccentCyanBrush}" Text="{Binding IcaoId}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" Text="{Binding CategoryBadge}" />
+                                            <TextBlock FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Text="{Binding AirportName}" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Style="{StaticResource MonoValueText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding RawMetar}" Margin="8,0" />
+                                        <TextBlock Grid.Column="3" Style="{StaticResource MonoValueText}" FontSize="12" FontWeight="Bold" Foreground="{StaticResource SeverityAmberBrush}" VerticalAlignment="Center" Text="{Binding DifficultyScore, StringFormat={}{0:F0}/100}" />
+                                        <Button Grid.Column="4" Style="{StaticResource SecondaryActionButton}"
+                                                Command="{Binding DataContext.WeatherStudio.FlyChallengeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" Content="Fly Here" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Sandbox Manual Composer -->
+            <Border Style="{StaticResource GlassCard}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SectionEyebrow}" Margin="0,0,0,10" Text="SANDBOX SCENARIO STUDIO (6 INSTANT PRESETS OR CUSTOM PARAMETERS)" />
+                    <WrapPanel Margin="0,0,0,12">
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,8,8" Command="{Binding WeatherStudio.ApplySandboxPresetCommand}" CommandParameter="cat3_fog" Content="CAT III Fog" />
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,8,8" Command="{Binding WeatherStudio.ApplySandboxPresetCommand}" CommandParameter="crosswind" Content="35kt Gusty Crosswind" />
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,8,8" Command="{Binding WeatherStudio.ApplySandboxPresetCommand}" CommandParameter="supercell" Content="Supercell Thunderstorm" />
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,8,8" Command="{Binding WeatherStudio.ApplySandboxPresetCommand}" CommandParameter="mountain_wave" Content="Mountain Wave CAT" />
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,8,8" Command="{Binding WeatherStudio.ApplySandboxPresetCommand}" CommandParameter="severe_icing" Content="Severe Freezing Rain" />
+                        <Button Style="{StaticResource SecondaryActionButton}" Margin="0,0,8,8" Command="{Binding WeatherStudio.ApplySandboxPresetCommand}" CommandParameter="clear_calm" Content="CAVOK / Clear &amp; Calm" />
+                    </WrapPanel>
+
+                    <UniformGrid Columns="3">
+                        <StackPanel Margin="0,0,12,8">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="Temperature:" /> <Run Text="{Binding WeatherStudio.CustomTempC, StringFormat={}{0:F0}°C}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="-30" Maximum="45" Value="{Binding WeatherStudio.CustomTempC}" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,8">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="QNH:" /> <Run Text="{Binding WeatherStudio.CustomQnhHpa, StringFormat={}{0:F0} hPa}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="950" Maximum="1045" Value="{Binding WeatherStudio.CustomQnhHpa}" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="Wind Speed:" /> <Run Text="{Binding WeatherStudio.CustomWindSpeedKt, StringFormat={}{0:F0} kt}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="0" Maximum="60" Value="{Binding WeatherStudio.CustomWindSpeedKt}" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,8">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="Wind Direction:" /> <Run Text="{Binding WeatherStudio.CustomWindDir, StringFormat={}{0:000}°}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="0" Maximum="359" Value="{Binding WeatherStudio.CustomWindDir}" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,8">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="Visibility:" /> <Run Text="{Binding WeatherStudio.CustomVisibilityM, StringFormat={}{0:F0} m}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="100" Maximum="16000" Value="{Binding WeatherStudio.CustomVisibilityM}" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}">
+                                <Run Text="Ceiling:" /> <Run Text="{Binding WeatherStudio.CustomCeilingFt, StringFormat={}{0:F0} ft}" Foreground="{StaticResource AccentCyanBrush}" />
+                            </TextBlock>
+                            <Slider Minimum="100" Maximum="25000" Value="{Binding WeatherStudio.CustomCeilingFt}" />
+                        </StackPanel>
+                    </UniformGrid>
+                    <DockPanel Margin="0,8,0,0">
+                        <CheckBox IsChecked="{Binding WeatherStudio.CustomInstantTransition}" Content="Snap Transition Immediately (0s)" VerticalAlignment="Center" />
+                        <Button HorizontalAlignment="Right" Style="{StaticResource PrimaryActionButton}"
+                                Command="{Binding WeatherStudio.ApplyCustomSandboxCommand}" Content="Inject Custom Scenario" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

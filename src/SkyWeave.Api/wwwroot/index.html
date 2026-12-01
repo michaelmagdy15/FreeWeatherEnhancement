@@ -38,6 +38,11 @@
       <div class="mode-badge badge-injecting" id="modeBadge">
         INJECTING
       </div>
+      <select id="opModeSelect" class="station-select" style="width:auto; padding:3px 6px; font-size:11px; margin-right:4px;" title="SkyWeave Operation Mode">
+        <option value="LivePreset">LIVE PRESET</option>
+        <option value="SkyWeaveDirect">DIRECT</option>
+        <option value="AtmosphereOnly">ATMO ONLY</option>
+      </select>
       <button class="btn-freeze" id="btnFreeze" title="Toggle Weather Freeze Mode">
         FREEZE
       </button>
@@ -62,6 +67,10 @@
       <div class="ice-badge" id="iceBadge" style="display:none;" title="Live SimConnect Structural Airframe Ice Accumulation">
         ❄️ ICE <span id="iceBadgePercent">0%</span>
       </div>
+      <button class="offline-quick-btn" id="btnOfflineEgypt" title="Quick-toggle Offline Egypt Region Pack (Zero Network Bandwidth)">
+        EGYPT OFFLINE
+      </button>
+      <div class="source-health-strip" id="sourceHealthStrip" title="Live Weather Data Source Health"></div>
       <div class="utc-clock" id="utcClock">
         --:--:-- Z
       </div>

@@ -189,3 +189,197 @@ public class StringNotEmptyToVisibilityConverter : IValueConverter
         throw new NotSupportedException();
     }
 }
+
+public class InverseBoolConverter : IValueConverter
+{
+    public static readonly InverseBoolConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return value is bool b ? !b : true;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return value is bool b ? !b : false;
+    }
+}
+
+public class InverseBoolToVisibilityConverter : IValueConverter
+{
+    public static readonly InverseBoolToVisibilityConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        var visible = value is bool b ? !b : true;
+        return visible ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public class EnumEqualsConverter : IValueConverter
+{
+    public static readonly EnumEqualsConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value == null || parameter == null) return false;
+        return string.Equals(value.ToString(), parameter.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is true && parameter != null && targetType.IsEnum)
+        {
+            return Enum.Parse(targetType, parameter.ToString()!, ignoreCase: true);
+        }
+        return System.Windows.Data.Binding.DoNothing;
+    }
+}
+
+public class EnumToVisibilityConverter : IValueConverter
+{
+    public static readonly EnumToVisibilityConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value == null || parameter == null) return System.Windows.Visibility.Collapsed;
+        return string.Equals(value.ToString(), parameter.ToString(), StringComparison.OrdinalIgnoreCase)
+            ? System.Windows.Visibility.Visible
+            : System.Windows.Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public class HealthStatusToBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush OkBrush = CreateFrozen("#22C55E");
+    private static readonly SolidColorBrush DegradedBrush = CreateFrozen("#F59E0B");
+    private static readonly SolidColorBrush OfflineBrush = CreateFrozen("#EF4444");
+    private static readonly SolidColorBrush UnknownBrush = CreateFrozen("#64748B");
+
+    private static SolidColorBrush CreateFrozen(string hex)
+    {
+        var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+        b.Freeze();
+        return b;
+    }
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return value switch
+        {
+            SkyWeave.Core.Models.SourceHealthState.Ok => OkBrush,
+            SkyWeave.Core.Models.SourceHealthState.Degraded => DegradedBrush,
+            SkyWeave.Core.Models.SourceHealthState.Offline => OfflineBrush,
+            _ => UnknownBrush
+        };
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public class IndexToSegmentFillConverter : IValueConverter
+{
+    private static readonly SolidColorBrush OffBrush = CreateFrozen("#1C2740");
+    private static readonly SolidColorBrush LowBrush = CreateFrozen("#22C55E");
+    private static readonly SolidColorBrush MidBrush = CreateFrozen("#F59E0B");
+    private static readonly SolidColorBrush HighBrush = CreateFrozen("#EF4444");
+    private static readonly SolidColorBrush ExtremeBrush = CreateFrozen("#D946EF");
+
+    private static SolidColorBrush CreateFrozen(string hex)
+    {
+        var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+        b.Freeze();
+        return b;
+    }
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        double val = value switch
+        {
+            double d => d,
+            float f => f,
+            int i => i / 100.0,
+            _ => 0.0
+        };
+        double threshold = 0.1;
+        if (parameter != null && double.TryParse(parameter.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+            threshold = parsed;
+
+        if (val < threshold - 0.05) return OffBrush;
+        if (threshold >= 0.85) return ExtremeBrush;
+        if (threshold >= 0.65) return HighBrush;
+        if (threshold >= 0.35) return MidBrush;
+        return LowBrush;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public class NullOrEmptyToVisibilityConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        var invert = parameter is string s && s.Equals("Invert", StringComparison.OrdinalIgnoreCase);
+        bool hasContent = value switch
+        {
+            null => false,
+            string str => !string.IsNullOrWhiteSpace(str),
+            System.Collections.ICollection col => col.Count > 0,
+            _ => true
+        };
+        bool visible = invert ? !hasContent : hasContent;
+        return visible ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}
+
+public class SeverityTextToBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush OkBrush = CreateFrozen("#22C55E");
+    private static readonly SolidColorBrush WarnBrush = CreateFrozen("#F59E0B");
+    private static readonly SolidColorBrush ErrBrush = CreateFrozen("#EF4444");
+    private static readonly SolidColorBrush InfoBrush = CreateFrozen("#38BDF8");
+
+    private static SolidColorBrush CreateFrozen(string hex)
+    {
+        var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+        b.Freeze();
+        return b;
+    }
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return (value?.ToString()?.ToUpperInvariant()) switch
+        {
+            "OK" => OkBrush,
+            "WARN" => WarnBrush,
+            "ERR" => ErrBrush,
+            _ => InfoBrush
+        };
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        throw new NotSupportedException();
+    }
+}

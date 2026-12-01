@@ -63,6 +63,11 @@ public class WeatherPipeline
     public double PrecipitationScale { get; set; } = 1.0;
     public double AerosolScale { get; set; } = 1.0;
     public bool MultiStationInterpolationEnabled { get; set; } = true;
+    public bool GenerateBoundaryFogLayer
+    {
+        get => _cloudLayerBuilder.GenerateBoundaryFogLayer;
+        set => _cloudLayerBuilder.GenerateBoundaryFogLayer = value;
+    }
 
     public bool PreferVatsimMetar
     {
@@ -81,6 +86,12 @@ public class WeatherPipeline
     private readonly IOfflineWeatherService? _offlineService;
     public IOfflineWeatherService? OfflineService => _offlineService;
 
+    private readonly SourceHealthTracker? _sourceHealth;
+
+    public SourceHealthTracker? SourceHealth => _sourceHealth;
+    public MetarFetcher MetarFetcher => _metarFetcher;
+    public WindsAloftFetcher WindsAloftFetcher => _windsAloftFetcher;
+
     public WeatherPipeline(
         WeatherCache cache,
         MetarFetcher metarFetcher,
@@ -98,7 +109,8 @@ public class WeatherPipeline
         StationFinder stationFinder,
         HazardAggregator hazardAggregator,
         VatsimAtisFetcher? vatsimAtisFetcher = null,
-        IOfflineWeatherService? offlineService = null)
+        IOfflineWeatherService? offlineService = null,
+        SourceHealthTracker? sourceHealth = null)
     {
         _cache = cache;
         _metarFetcher = metarFetcher;
@@ -117,6 +129,7 @@ public class WeatherPipeline
         _hazardAggregator = hazardAggregator;
         _vatsimAtisFetcher = vatsimAtisFetcher;
         _offlineService = offlineService;
+        _sourceHealth = sourceHealth;
     }
 
     private async Task<TafData?> FetchTafAsync(double latitude, double longitude)
@@ -128,24 +141,88 @@ public class WeatherPipeline
             TimeSpan.FromMinutes(30));
     }
 
+    private async Task<T?> TrackFetchAsync<T>(string sourceName, string cacheKey, Func<Task<T?>> fetcher, TimeSpan ttl, bool treatNullAsFailure = true)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var result = await _cache.GetOrFetchAsync(cacheKey, fetcher, ttl);
+            sw.Stop();
+            if (result != null || !treatNullAsFailure)
+                _sourceHealth?.RecordSuccess(sourceName, sw.ElapsedMilliseconds);
+            else
+                _sourceHealth?.RecordFailure(sourceName, "No data returned", latencyMs: sw.ElapsedMilliseconds);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            _sourceHealth?.RecordFailure(sourceName, ex.Message, latencyMs: sw.ElapsedMilliseconds);
+            return default;
+        }
+    }
+
     public virtual async Task<PipelineData> FetchAllDataAsync(double latitude, double longitude, double altitudeFeet, DateTime modelTime, List<AircraftTraffic> traffic)
     {
         if (_offlineService?.IsOfflineMode == true && _offlineService.ActivePackage != null)
         {
+            _sourceHealth?.RecordSuccess($"Offline: {_offlineService.ActivePackage.Name}", 0);
             return FetchOfflineData(latitude, longitude, altitudeFeet, modelTime, traffic, _offlineService.ActivePackage);
         }
 
-        var metarKey = $"metar:{latitude:F4},{longitude:F4}";
-        var metar = await _cache.GetOrFetchAsync(
-            metarKey,
+        var latKey = latitude.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        var lonKey = longitude.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        var coarseLat = latitude.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+        var coarseLon = longitude.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+
+        var metarTask = TrackFetchAsync(
+            "AWC METAR",
+            $"metar:{latKey},{lonKey}",
             () => _metarFetcher.FetchMetarByPositionAsync(latitude, longitude),
             TimeSpan.FromMinutes(5));
 
-        var windsKey = $"winds:{latitude:F4},{longitude:F4}";
-        var windsAloft = await _cache.GetOrFetchAsync(
-            windsKey,
+        var windsTask = TrackFetchAsync(
+            "Open-Meteo Winds",
+            $"winds:{latKey},{lonKey}",
             () => _windsAloftFetcher.FetchWindsAloftAsync(latitude, longitude),
             TimeSpan.FromMinutes(30));
+
+        var tafTask = TrackFetchAsync(
+            "AWC TAF",
+            $"taf:{coarseLat},{coarseLon}",
+            () => _tafFetcher.FetchTafByPositionAsync(latitude, longitude),
+            TimeSpan.FromMinutes(30),
+            treatNullAsFailure: false);
+
+        var sigmetTask = TrackFetchAsync(
+            "AWC SIGMET",
+            "sigmets",
+            () => _sigmetFetcher.FetchSigmetsAsync(),
+            TimeSpan.FromMinutes(10));
+
+        var lightningTask = TrackFetchAsync(
+            "Blitzortung",
+            $"lightning:{coarseLat},{coarseLon}",
+            () => _lightningFetcher.FetchNearbyStrikesAsync(latitude, longitude, 100, 50),
+            TimeSpan.FromMinutes(1));
+
+        var radarPrecipTask = TrackFetchAsync<double?>(
+            "RainViewer",
+            $"radar-precip:{coarseLat},{coarseLon}",
+            async () => (double?)await _radarFetcher.GetPrecipitationAtPositionAsync(latitude, longitude),
+            TimeSpan.FromMinutes(1));
+
+        var radarFrameTask = TrackFetchAsync(
+            "RainViewer Tiles",
+            "radar-frame",
+            () => _radarFetcher.GetLatestRadarFrameAsync(),
+            TimeSpan.FromMinutes(2),
+            treatNullAsFailure: false);
+
+        await Task.WhenAll(metarTask, windsTask, tafTask, sigmetTask, lightningTask, radarPrecipTask, radarFrameTask);
+
+        var metar = metarTask.Result;
+        var windsAloft = windsTask.Result;
 
         if (metar == null && windsAloft != null && windsAloft.PressureLevels.Count > 0)
         {
@@ -159,33 +236,23 @@ public class WeatherPipeline
             return PipelineData.Empty;
         }
 
-        var taf = await FetchTafAsync(latitude, longitude);
+        var taf = tafTask.Result;
+        var sigmets = sigmetTask.Result ?? new List<WeatherHazard>();
+        var lightning = lightningTask.Result ?? new List<LightningStrike>();
+        var radarPrecip = radarPrecipTask.Result ?? 0.0;
+        var radarFrame = radarFrameTask.Result;
 
-        var sigmetsKey = "sigmets";
-        var sigmets = await _cache.GetOrFetchAsync(
-            sigmetsKey,
-            () => _sigmetFetcher.FetchSigmetsAsync(),
-            TimeSpan.FromMinutes(10)) ?? new List<WeatherHazard>();
-
-        var lightningKey = $"lightning:{latitude:F4},{longitude:F4}";
-        var lightning = await _cache.GetOrFetchAsync(
-            lightningKey,
-            () => _lightningFetcher.FetchNearbyStrikesAsync(latitude, longitude, 100, 50),
-            TimeSpan.FromMinutes(1)) ?? new List<LightningStrike>();
-
-        var radarPrecipKey = $"radar-precip:{latitude:F4},{longitude:F4}";
-        var radarPrecip = await _cache.GetOrFetchAsync(
-            radarPrecipKey,
-            () => _radarFetcher.GetPrecipitationAtPositionAsync(latitude, longitude),
-            TimeSpan.FromMinutes(1));
-
-        var radarFrame = await _cache.GetOrFetchAsync(
-            "radar-frame",
-            () => _radarFetcher.GetLatestRadarFrameAsync(),
-            TimeSpan.FromMinutes(2));
-
-        var station = _stationFinder.AllAirports.FirstOrDefault(a =>
-            string.Equals(a.IcaoId, metar.StationId, StringComparison.OrdinalIgnoreCase))
+        var station = _stationFinder.FindStation(metar.StationId)
+            ?? (metar.Latitude.HasValue && metar.Longitude.HasValue
+                ? new AirportData
+                {
+                    IcaoId = metar.StationId,
+                    Name = metar.StationName ?? metar.StationId,
+                    Latitude = metar.Latitude.Value,
+                    Longitude = metar.Longitude.Value,
+                    ElevationFeet = (int)Math.Round((metar.ElevationMeters ?? 0.0) * WeatherUnits.MetersToFeet)
+                }
+                : null)
             ?? _stationFinder.FindNearestAirport(latitude, longitude);
         if (station == null)
         {
@@ -212,7 +279,7 @@ public class WeatherPipeline
                     .Take(3)
                     .ToList();
 
-                foreach (var candidate in nearbyCandidates)
+                var candidateTasks = nearbyCandidates.Select(async candidate =>
                 {
                     try
                     {
@@ -224,13 +291,18 @@ public class WeatherPipeline
                         if (candidateMetar != null && !string.IsNullOrWhiteSpace(candidateMetar.StationId))
                         {
                             var distNm = StationFinder.CalculateDistance(latitude, longitude, candidate.Latitude, candidate.Longitude);
-                            samples.Add(new StationObservationSample(candidate, candidateMetar, distNm));
+                            return new StationObservationSample(candidate, candidateMetar, distNm);
                         }
                     }
-                    catch
-                    {
-                        // Secondary station fetch failure is isolated (FR-A9) so primary METAR always succeeds.
-                    }
+                    catch { /* IDW fallback to primary station */ }
+                    return null;
+                }).ToList();
+
+                var resolved = await Task.WhenAll(candidateTasks);
+                foreach (var sample in resolved)
+                {
+                    if (sample != null)
+                        samples.Add(sample);
                 }
             }
 
@@ -316,7 +388,7 @@ public class WeatherPipeline
 
         var surfaceWindLayer = data.WindLayers.FirstOrDefault(w => w.IsSurfaceLayer);
         double stationElevMeters = surfaceWindLayer != null
-            ? (surfaceWindLayer.AltitudeMeters > 0 ? surfaceWindLayer.AltitudeMeters : surfaceWindLayer.AltitudeFeet * 0.3048)
+            ? (surfaceWindLayer.AltitudeMeters > 0 ? surfaceWindLayer.AltitudeMeters : surfaceWindLayer.AltitudeFeet * WeatherUnits.FeetToMeters)
             : 0.0;
 
         var atmosphereState = AtmosphereModCalculator.ComputeState(
@@ -433,10 +505,16 @@ public class WeatherPipeline
 
         var airportDistanceNm = CalculateDistanceNm(latitude, longitude, airport.Latitude, airport.Longitude);
 
+        var safeTraffic = traffic ?? new List<AircraftTraffic>();
+        var nearbyAirborneCount = safeTraffic.Count(t =>
+            !t.OnGround &&
+            CalculateDistanceNm(airport.Latitude, airport.Longitude, t.Latitude, t.Longitude) <= 12.0);
+        var airportTrafficDensity = Math.Min(1.0, nearbyAirborneCount * 0.15);
+
         var wakeLayers = _wakeTurbulenceEngine.CalculateWakeLayers(
             latitude, longitude, altitudeFeet,
-            traffic, windLayers,
-            airport.Latitude, airport.Longitude, airportDistanceNm, 0.4);
+            safeTraffic, windLayers,
+            airport.Latitude, airport.Longitude, airportDistanceNm, airportTrafficDensity);
 
         if (wakeLayers.Count == 0) return turbulenceLayers;
 

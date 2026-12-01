@@ -1,27 +1,27 @@
-/* SkyWeave Avionics Dark Glass Design System */
+/* SkyWeave Avionics Flight Deck Glass 2.0 Design System */
 :root {
-  --bg-deep: #0A0E14;
-  --bg-panel: rgba(20, 25, 34, 0.78);
-  --bg-panel-hover: rgba(27, 34, 48, 0.85);
-  --bg-inset: #0E131B;
-  --stroke-subtle: rgba(255, 255, 255, 0.08);
-  --stroke-focus: rgba(0, 210, 211, 0.6);
+  --bg-deep: #0A0E17;
+  --bg-panel: rgba(19, 27, 46, 0.88);
+  --bg-panel-hover: rgba(28, 39, 64, 0.94);
+  --bg-inset: #131B2E;
+  --stroke-subtle: #26334D;
+  --stroke-focus: rgba(56, 189, 248, 0.65);
 
-  --accent-brand: #E94560;
-  --accent-brand-glow: rgba(233, 69, 96, 0.35);
-  --accent-teal: #00D2D3;
-  --accent-teal-glow: rgba(0, 210, 211, 0.3);
+  --accent-brand: #38BDF8;
+  --accent-brand-glow: rgba(56, 189, 248, 0.35);
+  --accent-teal: #38BDF8;
+  --accent-teal-glow: rgba(56, 189, 248, 0.3);
 
-  --data-good: #2ECC71;
-  --data-caution: #F39C12;
-  --data-warning: #E67E22;
-  --data-critical: #FF4D4D;
-  --data-info: #3498DB;
-  --data-ice: #5DADE2;
+  --data-good: #22C55E;
+  --data-caution: #F59E0B;
+  --data-warning: #F59E0B;
+  --data-critical: #EF4444;
+  --data-info: #3B82F6;
+  --data-ice: #38BDF8;
 
-  --text-primary: #EAEAEA;
-  --text-secondary: #9AA3B2;
-  --text-disabled: #555E6B;
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --text-disabled: #64748B;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", Helvetica, Arial, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, Menlo, Monaco, monospace;
@@ -1942,6 +1942,60 @@ body {
   background: linear-gradient(135deg, #9F75FF, #7C3AED);
   box-shadow: 0 4px 16px rgba(139, 92, 246, 0.5);
   transform: translateY(-1px);
+}
+
+/* Source Health Strip & Quick Offline Toggle */
+.source-health-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 99px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(19, 27, 46, 0.9);
+  border: 1px solid var(--stroke-subtle);
+  color: var(--text-secondary);
+}
+
+.sh-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-disabled);
+}
+
+.sh-ok { border-color: rgba(34, 197, 94, 0.35); color: #86EFAC; }
+.sh-ok .sh-dot { background: #22C55E; }
+.sh-degraded { border-color: rgba(245, 158, 11, 0.4); color: #FCD34D; }
+.sh-degraded .sh-dot { background: #F59E0B; }
+.sh-offline { border-color: rgba(239, 68, 68, 0.45); color: #FCA5A5; }
+.sh-offline .sh-dot { background: #EF4444; }
+
+.offline-quick-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #38BDF8;
+  cursor: pointer;
+}
+
+.offline-quick-btn.active {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(34, 197, 94, 0.5);
+  color: #86EFAC;
 }
 
 

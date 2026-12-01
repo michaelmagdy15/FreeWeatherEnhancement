@@ -1,5 +1,52 @@
 # SkyWeave — Gap Analysis & What's Remaining
-Updated: 2026-11-05 (SkyWeave v0.10.1: AtmosphereMod v0.6.1 Upgrade (17 Shaders, C33/C34 In-Cloud Vis & Structure, Python 3.14 + DXC Bundle), Offline Regional Weather & Corridor Preloader, Egypt HECC FIR 31-Airport Preload, Zero-Network Mode; 404 .NET Tests Green, 0 Errors, 0 Warnings)
+Updated: 2026-12-01 (SkyWeave v1.0.0 Parity Wave 2: 3-Mode Operation Engine, Per-Category GA/Airliner 6-DOF Motion + Solar Thermals, 16 Seasonal AtmosphereMod Presets + Night Cloud Dimming, Dew/Fog Runway Wetness, Keyless NASA/GOES/EUMETSAT Satellite Overlay, NHC Tropical Cyclones, PIREP Cloud-Top Refinement, Boundary Fog Toggle & 100 NM Destination Lookahead; 369 Core + 81 Api + 15 JS = 465 Tests Green, 0 Errors, 0 Warnings)
+
+## SkyWeave v1.0.0 Parity Wave 2 — Full Feature Parity & Launch Release — 2026-12-01
+- **3-Mode Operation Selector (`SkyWeaveOperationMode.cs`, `WeatherEngine.cs`, `AtmosphereModService.cs`, `ModesEndpoints.cs`, `SettingsView.xaml`, `wwwroot/`)**:
+  - Added `LivePreset` (multi-model NWP + METAR + two-tier Hermite smoothing), `SkyWeaveDirect` (keeps native MSFS Live Weather active while driving 8-station CommBus `C20/T15` cloud/haze anchoring, convective towers, 6-DOF physics, and EFB), and `AtmosphereOnly` (`C20=0` optics + motion overlay).
+  - Exposed via `GET/POST /api/mode`, Web EFB header dropdown, and Desktop Settings view.
+- **Per-Category GA / Airliner 6-DOF Motion & Solar Thermals (`MotionProfileSettings.cs`, `AirframePhysicsCalculator.cs`)**:
+  - Independent `GaProfile` & `AirlinerProfile` persisted in `UserSettings` with `Light / Realistic / Strong / Custom` presets and 5 individual sliders (`Overall`, `Gusts`, `Updrafts/Thermals`, `Turbulence`, `Rotation`).
+  - Added astronomical `ComputeSolarElevationDegrees` + daytime `CalculateDaytimeThermalUpdraft` (active > 4° sun elevation, 50–7,500 ft AGL bell curve, attenuated by BKN/OVC low clouds) and in-cloud contact scaling inside existing aerodynamic clamps.
+- **16-Slot Seasonal × Solar AtmosphereMod 0.8.0 Presets & Night Dimming (`SeasonalAtmospherePreset.cs`, `AtmosphereModService.cs`, `AtmosphereView.xaml`)**:
+  - Hemisphere-aware `ClassifySeason` + solar elevation `ClassifyTimeOfDay`, atomic `seasonal-presets.json` storage, automatic night deep-cloud luminance reduction (`C5 = 0.025`), and `GET/POST /api/atmosphere/seasonal`.
+- **Meteorological Refinements, Satellite Overlay & NHC Cyclones (`RunwayWetnessCalculator.cs`, `CloudLayerBuilder.cs`, `NhcCycloneFetcher.cs`, `SatelliteTileService.cs`, `RadarView.xaml`)**:
+  - Resolved Wave 1 gaps: integrated keyless NASA GIBS VIIRS, NOAA GOES-East/West Band 13 Clean IR, and EUMETSAT View WMS `msg_fes:ir108` as strictly map-only overlay (`NFR-C1`) + `GET /api/satellite/config`.
+  - Integrated NOAA NHC `CurrentStorms.json` (`NhcCycloneFetcher` + `GET /api/cyclones`), 100 NM destination lookahead (`BuildDestinationLookaheadSummary`), dew/fog runway dampening (`DAMP CC 5`), optional `GenerateBoundaryFogLayer` toggle, and PIREP/satellite cloud-top refinement preserving METAR bases (`NFR-A1`).
+- **Automated Verification**:
+  - **465 automated tests passing**: `369` `SkyWeave.Core.Tests` + `81` `SkyWeave.Api.Tests` + `15` `bridge-transitions.test.cjs`, **0 build warnings, 0 build errors** (`Release /warnaserror`).
+  - **Remaining live-only check**: In-sim flight verification of the 0.04–0.18 mm/h residual runway wetness shader floor requires running MSFS 2024 interactively.
+
+## SkyWeave v1.0.0 — Full Architecture Overhaul, Bug Fix Sweep & Flight Deck Glass 2.0 UI/UX — 2026-11-29
+- **Single-Source Versioning & Live Source Health (`SkyWeaveVersion.cs`, `SourceHealth.cs`, `SourceHealthTracker.cs`)**:
+  - Unified platform version across all `.csproj` files, `WeatherDataProvider`, `WeatherApiServer`, `MsfsCommunityBridgeManager`, `PostFlightSummaryGenerator`, `bridge/*/manifest.json`, and `installer.iss` (`1.0.0` / `v1.0.0`, bundled AtmosphereMod `0.8.0`).
+  - Upgraded bundled AtmosphereMod from `v0.6.1` to official `v0.8.0` (`atmosphere/payload/` layout, `T0..T16` including `T16` METAR haze strength, `C0..C37` including `C36` sun-facing cloud sides and `C37` varied cloud tops).
+  - Added per-provider thread-safe health & latency telemetry (`Ok`, `Degraded`, `Offline` after 3 consecutive failures) exposed via `GET /api/sources/health`, Web EFB header strip, and Desktop Settings/Flight Deck diagnostics.
+- **Core Meteorology, Parallel Pipeline & Caching (`SkyWeave.Core`)**:
+  - Added `Latitude`, `Longitude`, `ElevationMeters`, `StationName` decoding in `MetarData` / `MetarDecoder`, and skipped `METAR`/`SPECI`/`AUTO`/`COR`/`AMD` tokens in `MetarDecoder.DecodeRaw`.
+  - Fixed `WindsAloftFetcher` locale-dependent URL decimal formatting (`InvariantCulture`) and accepted valid negative 1000 hPa geopotential heights while preserving exact-`0` fallback behavior.
+  - Added O(1) ICAO lookup dictionary, concentric 5°×5° spatial bucket indexing, and `FormatAirportLabel` to `StationFinder` (19,277 airports).
+  - Fixed `CloudLayerBuilder` to preserve `CloudType.CB` / `TCU` / `IsConvective`, fixed `HazardAggregator` sub-zero freezing level (`0 ft`), `VCTS`/dry `TS` precip rate (`0`), and severity-weighted `CalculateIcingIndex`.
+  - Fixed `SmoothingPipeline` clear/overcast ceiling interpolation snap, monotonic `Stopwatch` timing, and full `WeatherState` field parity.
+  - Parallelized `WeatherPipeline.FetchAllDataAsync` & IDW multi-station fetches via `Task.WhenAll`, quantized cache keys (`:F2` / `:F1`), added `WeatherCache` expired pruning + 512-entry cap, and added `WeatherEngine.SelectStationByIcaoAsync` worldwide station lookup + `SemaphoreSlim` update serialization + 20s HTTP timeout.
+- **SimBridge & In-Sim MSFS 2024 Toolbar Panel (`SkyWeave.SimBridge`, `bridge/`)**:
+  - Guarded all native SimConnect calls (`WeatherSetModeTheme`, `Request*`, `SetDataOnSimObject`, `ReceiveMessage`) under `_simConnectCallLock` cleanly outside `_stateLock`; removed in-place `<IMG>` state mutation and dummy `<WeatherPreset/>` XML from `WeatherInjector`; guarded reconnect loop with `Interlocked` `_isReconnecting`.
+  - Overhauled both `bridge/SkyWeaveWeatherBridge/` and `bridge/Packages/skyweave-weather-bridge-package/`: replaced CSS `gap` with CoherentGT-safe child margins, replaced missing glyphs (`▯`) with CSS `.deg-mark` & inline `<svg>` icons, fixed `onGsxCommand` case-insensitivity (`deicing`/`boarding`/`catering`/`refueling`/`pushback`), added multi-port `[54170..54172]` probe, `FREEZE` button wired to `/api/weather/freeze`, mode badge (`LIVE`/`HISTORICAL`/`SANDBOX`/`OFFLINE`), and refreshed `layout.json` files.
+- **Modular API & Web EFB (`SkyWeave.Api`, `wwwroot/`)**:
+  - Split `WeatherApiServer.cs` into modular partial endpoints under `src/SkyWeave.Api/Endpoints/`: `WeatherEndpoints.cs`, `BridgeAndWorkerEndpoints.cs`, `ModesEndpoints.cs`, `AvionicsAndDispatchEndpoints.cs`.
+  - Fixed `StartAsync` restart dropping `_wwwrootDirOverride`, fixed `/overlay` polling `/api/efb` (plus `/api/efb/snapshot` and `/api/freeze` aliases), removed `<IMG>` XSS/mutation in `/api/snapshot`, wired `AtmosphereSettingsUpdated` CommBus push, and added Source Health strip + Egypt Offline quick toggle to `wwwroot/`.
+- **Desktop App Architecture & UI/UX Overhaul (`SkyWeave.App`)**:
+  - Removed tracked debug/template files (`crash_stderr.txt`, `crash_stdout.txt`, `err.txt`, `out.txt`, `Assets/avalonia-logo.ico`).
+  - Added DI `ServiceCollection`, single-instance `Mutex`, `%LOCALAPPDATA%\SkyWeave\Logs\crash.log` crash handlers, `SettingsStore`, `SessionLogService` (O(1) bounded 500-entry log ring buffer), `TileCacheService`, and `EfbHostService`.
+  - Created Flight Deck Glass 2.0 `DesignTokens.xaml`, `Icons.xaml`, `Styles.xaml`, new converters (`InverseBoolConverter`, `IndexToSegmentFillConverter`, `HealthStatusToBrushConverter`, `EnumToVisibilityConverter`), domain ViewModels (`AtmosphereStudioViewModel`, `WeatherStudioViewModel`, `OfflinePreloaderViewModel`, `RadarViewModel` with Collins WXR-2100 tilt radar, `SoundingViewModel` structured table, `WeatherDisplayViewModel` preserving real METAR + gusts + dynamic unit conversion), persistent left navigation rail shell in `MainWindow.xaml`, and 9 modular `Views/Pages/*.xaml`.
+- **Manual Flight Plan (From → To) & 20-Min Route Auto-Refresh (`ManualFlightPlanService.cs`, `WeatherEngine.cs`, `AvionicsAndDispatchEndpoints.cs`, `DispatchView.xaml`)**:
+  - Added `ManualFlightPlanService` building great-circle routes with Climb/Cruise/Descent waypoints from Origin/Destination ICAO inputs (with airport DB + METAR fallback) and refreshing live METARs, geopotential-interpolated winds/temps aloft, and multi-layer cloud profiles across the route.
+  - Added configurable 20-minute `PeriodicTimer` route weather auto-refresh loop in `WeatherEngine`, REST endpoints (`GET /api/flightplan`, `POST /api/flightplan/manual`, `POST /api/flightplan/refresh`, `POST /api/flightplan/clear`), and desktop `DispatchView` controls + persisted `UserSettings`.
+- **Multi-Layer Cloud Generation & Additive 6-DOF Turbulence (`CloudLayerBuilder.cs`, `SmoothingPipeline.cs`, `WindsAloftFetcher.cs`, `SimConnectManager.cs`, `AirframePhysicsCalculator.cs`)**:
+  - Fixed `CloudLayerBuilder` thickness capping, overlap merge margin, upper-air cloud cover threshold (`≥15%`), and `SmoothingPipeline` fade-in threshold so all distinct METAR and upper-air decks generate up to 24 layers; streamlined `WindsAloftFetcher` to 15 core aviation levels (10s timeout, 2 retries).
+  - Fixed erratic 6-DOF airframe jumping by reading live body rotational/vertical velocities on `AircraftTelemetryData` and applying smoothed Dryden/wake/windshear perturbations additively with AGL/TAS envelope guards and airborne-traffic-derived wake density.
+- **Automated Verification**:
+  - **452 automated tests passing**: `359` Core.Tests + `78` Api.Tests + `15` `bridge-transitions.test.cjs` JS tests, **0 build warnings, 0 build errors** across `SkyWeave.sln`.
 
 ## SkyWeave v0.10.1 — AtmosphereMod v0.6.1 Upgrade (Shaders & Optics) — 2026-11-05 (FR-B13)
 - **AtmosphereMod v0.6.1 Distribution Upgrade (`atmosphere/`)**:

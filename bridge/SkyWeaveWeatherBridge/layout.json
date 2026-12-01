@@ -2,8 +2,8 @@
     "content":  [
                     {
                         "path":  "html_ui/ingamepanels/skyweaveweatherbridge/skyweaveweatherbridge.css",
-                        "size":  19542,
-                        "date":  134345496566556413
+                        "size":  21600,
+                        "date":  134403828436199366
                     },
                     {
                         "path":  "html_ui/ingamepanels/skyweaveweatherbridge/skyweaveweatherbridge.html",
@@ -12,8 +12,8 @@
                     },
                     {
                         "path":  "html_ui/ingamepanels/skyweaveweatherbridge/skyweaveweatherbridge.js",
-                        "size":  114255,
-                        "date":  134381893497018249
+                        "size":  119153,
+                        "date":  134403829151225166
                     },
                     {
                         "path":  "html_ui/textures/menu/toolbar/icon_toolbar_skyweave_weather_bridge.svg",

@@ -117,6 +117,32 @@ public partial class WeatherDisplayViewModel : ViewModelBase
     [ObservableProperty]
     private string _runwayAdvisoryText = "";
 
+    private WeatherState? _lastState;
+    private string _tempUnit = "C";
+    private string _pressureUnit = "hPa";
+    private string _windUnit = "kt";
+
+    [ObservableProperty]
+    private double _icingScore;
+
+    [ObservableProperty]
+    private double _turbulenceScore;
+
+    [ObservableProperty]
+    private double _stormScore;
+
+    [ObservableProperty]
+    private double _windDirectionRaw;
+
+    [ObservableProperty]
+    private string _windGustDisplay = string.Empty;
+
+    [ObservableProperty]
+    private string _visibilityKmDisplay = "---";
+
+    [ObservableProperty]
+    private string _stationNameDisplay = string.Empty;
+
     [ObservableProperty]
     private string _runwayCrosswindDisplay = "";
 
@@ -132,26 +158,107 @@ public partial class WeatherDisplayViewModel : ViewModelBase
     public ObservableCollection<HazardViewModel> Hazards { get; } = new();
     public ObservableCollection<RunwayAnalysisViewModel> Runways { get; } = new();
 
+    public void ReapplyUnits(string temperatureUnit, string pressureUnit, string windSpeedUnit)
+    {
+        _tempUnit = string.IsNullOrWhiteSpace(temperatureUnit) ? "C" : temperatureUnit;
+        _pressureUnit = string.IsNullOrWhiteSpace(pressureUnit) ? "hPa" : pressureUnit;
+        _windUnit = string.IsNullOrWhiteSpace(windSpeedUnit) ? "kt" : windSpeedUnit;
+        if (_lastState != null)
+        {
+            ApplyFormattedMetrics(_lastState);
+        }
+    }
+
+    private void ApplyFormattedMetrics(WeatherState state)
+    {
+        if (string.Equals(_tempUnit, "F", StringComparison.OrdinalIgnoreCase))
+        {
+            Temperature = $"{state.TemperatureCelsius * 9.0 / 5.0 + 32.0:F1}°F";
+            Dewpoint = $"{state.DewpointCelsius * 9.0 / 5.0 + 32.0:F1}°F";
+        }
+        else
+        {
+            Temperature = $"{state.TemperatureCelsius:F1}°C";
+            Dewpoint = $"{state.DewpointCelsius:F1}°C";
+        }
+
+        double speedConv = _windUnit.ToLowerInvariant() switch
+        {
+            "m/s" => 0.514444,
+            "km/h" => 1.852,
+            _ => 1.0
+        };
+        var windVal = state.WindSpeedKnots * speedConv;
+        var gustText = state.WindGustKnots.HasValue
+            ? $" G{state.WindGustKnots.Value * speedConv:F0}"
+            : string.Empty;
+        WindDirectionRaw = state.WindDirectionDegrees;
+        WindGustDisplay = gustText.Trim();
+        Wind = $"{state.WindDirectionDegrees:000}° / {windVal:F0}{gustText} {_windUnit}";
+
+        Altimeter = string.Equals(_pressureUnit, "inHg", StringComparison.OrdinalIgnoreCase)
+            ? $"{state.AltimeterHpa * 0.029529983:F2} inHg"
+            : $"{state.AltimeterHpa:F1} hPa";
+    }
+
+    public void UpdateRadarDetails(IReadOnlyList<LightningStrike>? strikes, IReadOnlyList<StormCell>? cells)
+    {
+        LightningStrikes.Clear();
+        if (strikes != null)
+        {
+            foreach (var strike in strikes)
+            {
+                LightningStrikes.Add(new LightningViewModel
+                {
+                    Latitude = $"{strike.Latitude:F2}°",
+                    Longitude = $"{strike.Longitude:F2}°",
+                    Distance = $"{strike.DistanceNm:F1} NM",
+                    Time = $"{strike.Timestamp:HH:mm:ss}Z"
+                });
+            }
+        }
+
+        StormCells.Clear();
+        if (cells != null)
+        {
+            foreach (var cell in cells)
+            {
+                StormCells.Add(new StormCellViewModel
+                {
+                    Latitude = $"{cell.Latitude:F2}°",
+                    Longitude = $"{cell.Longitude:F2}°",
+                    Intensity = $"{cell.Intensity:P0}",
+                    Type = cell.Type.ToString(),
+                    Strikes = $"{cell.NearbyStrikes.Count} / FL{cell.AltitudeFeet / 100.0:000}"
+                });
+            }
+        }
+    }
+
     public void Update(WeatherState state, int lightningCount, string closestStrike, int stormCellCount)
     {
+        _lastState = state;
         StationId = state.StationId;
-        Temperature = $"{state.TemperatureCelsius:F1}°C";
-        Dewpoint = $"{state.DewpointCelsius:F1}°C";
-        Wind = $"{state.WindDirectionDegrees:F0}° @ {state.WindSpeedKnots:F0} kt";
-        Visibility = $"{state.VisibilityMeters / 1609.344:F1} SM";
-        Altimeter = $"{state.AltimeterHpa:F1} hPa";
-        FlightCategory = state.FlightCategory;
+        ApplyFormattedMetrics(state);
+        Visibility = state.VisibilityMeters >= 9999 ? "10+ SM" : $"{state.VisibilityMeters / 1609.344:F1} SM";
+        VisibilityKmDisplay = state.VisibilityMeters >= 9999 ? "10+ km" : $"{state.VisibilityMeters / 1000.0:F1} km";
+        FlightCategory = string.IsNullOrWhiteSpace(state.FlightCategory) ? "VFR" : state.FlightCategory;
         FreezingLevel = $"{state.FreezingLevelFeet:F0} ft";
-        Ceiling = state.CeilingFeet >= 90000 ? "Unlimited (CLR)" : $"{state.CeilingFeet:F0} ft";
-        IcingIndex = $"{state.IcingIndex:P0}";
-        TurbulenceIndex = $"{state.TurbulenceIndex:P0}";
-        ThunderstormIntensity = $"{state.ThunderstormIntensity:P0}";
-        Precipitation = $"{state.PrecipitationRate:F1} mm/hr";
+        Ceiling = state.CeilingFeet >= 50000 ? "Unlimited (CLR)" : $"{state.CeilingFeet:F0} ft";
+        IcingScore = Math.Clamp(state.IcingIndex, 0.0, 1.0);
+        TurbulenceScore = Math.Clamp(state.TurbulenceIndex, 0.0, 1.0);
+        StormScore = Math.Clamp(state.ThunderstormIntensity, 0.0, 1.0);
+        IcingIndex = $"{IcingScore:P0}";
+        TurbulenceIndex = $"{TurbulenceScore:P0}";
+        ThunderstormIntensity = $"{StormScore:P0}";
+        Precipitation = state.PrecipitationRate > 0 ? $"{state.PrecipitationRate:F1} mm/hr" : "None";
         Humidity = $"{state.HumidityPercent:F0}%";
         AerosolDensity = $"{state.AerosolDensity:P0}";
-        RawMetar = $"Station: {state.StationId} | Temp: {state.TemperatureCelsius:F1}°C | Dew: {state.DewpointCelsius:F1}°C | Wind: {state.WindDirectionDegrees:F0}@{state.WindSpeedKnots:F0}";
+        RawMetar = !string.IsNullOrWhiteSpace(state.RawMetar)
+            ? state.RawMetar
+            : $"{state.StationId} {state.ObservationTime:ddHHmm}Z {state.WindDirectionDegrees:000}{state.WindSpeedKnots:00}KT";
         SourceModel = state.SourceModelName;
-        DataAge = $"{(int)state.DataAgeMinutes} min";
+        DataAge = $"{(int)Math.Max(0, state.DataAgeMinutes)} min";
         CapeValue = state.ConvectiveAvailablePotentialEnergy is double c ? $"{c:F0} J/kg" : "---";
         LiftedIndexValue = state.LiftedIndex is double li ? $"{li:F1}" : "---";
         StructuralIceDisplay = state.StructuralIcePercent is double icePct
@@ -160,7 +267,7 @@ public partial class WeatherDisplayViewModel : ViewModelBase
         SpatialBlendDisplay = !string.IsNullOrWhiteSpace(state.SpatialBlendSummary)
             ? state.SpatialBlendSummary
             : $"Station-locked {state.StationId}";
-        
+
         LightningCount = lightningCount.ToString();
         ClosestStrike = closestStrike;
         StormCellCount = stormCellCount.ToString();
@@ -197,6 +304,7 @@ public partial class WeatherDisplayViewModel : ViewModelBase
                 Base = $"{layer.BaseFeetAgl:F0} ft AGL",
                 Top = $"{layer.TopFeetAgl:F0} ft AGL",
                 Coverage = layer.CoveragePercent.ToString("P0"),
+                Scattering = layer.Scattering.ToString("F2"),
                 Type = layer.Type.ToString(),
                 Density = layer.Density.ToString("P0")
             });

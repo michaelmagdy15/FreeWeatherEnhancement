@@ -19,11 +19,18 @@ public class WeatherEngine : IDisposable
     private readonly PluginManager _pluginManager;
     private readonly AtmosphereModService _atmosphereModService;
     private readonly IOfflineWeatherService _offlineService;
+    private readonly ManualFlightPlanService _manualFlightPlanService;
+    private readonly NhcCycloneFetcher _nhcCycloneFetcher;
 
     private CancellationTokenSource? _refreshCts;
+    private CancellationTokenSource? _routeRefreshCts;
+    private readonly SemaphoreSlim _routeRefreshLock = new(1, 1);
+    private int _routeRefreshCount;
     private bool _isUpdating;
     private bool _isRunning;
     private bool _passiveMode;
+    private SkyWeaveOperationMode _operationMode = SkyWeaveOperationMode.LivePreset;
+    private DateTime _lastCycloneFetchUtc = DateTime.MinValue;
     private double _lastLatitude;
     private double _lastLongitude;
     private double _lastAltitudeFeet;
@@ -38,11 +45,19 @@ public class WeatherEngine : IDisposable
     public WeatherState? CurrentState => _smoothingPipeline.GetCurrentState();
     public bool IsRunning => _isRunning;
     public bool PassiveMode => _passiveMode;
+    public SkyWeaveOperationMode OperationMode => _operationMode;
+    public IReadOnlyList<TropicalCyclone> ActiveCyclones { get; private set; } = Array.Empty<TropicalCyclone>();
+    public bool GenerateBoundaryFogLayer
+    {
+        get => _pipeline.GenerateBoundaryFogLayer;
+        set => _pipeline.GenerateBoundaryFogLayer = value;
+    }
     public bool HasPositionFix { get; private set; }
     public double AircraftLatitude => _lastLatitude;
     public double AircraftLongitude => _lastLongitude;
     public double AircraftAltitudeFeet => _lastAltitudeFeet;
     public StationFinder StationFinder => _stationFinder;
+    public WeatherPipeline Pipeline => _pipeline;
     public SkyAnchorManager AnchorManager => _anchorManager;
     public SkyAnchorState CurrentAnchorState { get; private set; } = new();
     public PluginManager PluginManager => _pluginManager;
@@ -64,13 +79,191 @@ public class WeatherEngine : IDisposable
     public void Freeze() => IsFrozen = true;
     public void Unfreeze() => IsFrozen = false;
 
-    public void SetFlightPlan(SimBriefPlan? plan) => _anchorManager.SetFlightPlan(plan);
+    public void SetFlightPlan(SimBriefPlan? plan)
+    {
+        _anchorManager.SetFlightPlan(plan);
+        if (plan == null)
+        {
+            StopRouteRefreshLoop();
+            LastRouteWeatherRefreshUtc = null;
+            NextRouteWeatherRefreshUtc = null;
+            LastRouteWeatherSummary = null;
+            _routeRefreshCount = 0;
+        }
+        else if (RouteAutoRefreshEnabled)
+        {
+            RestartRouteRefreshLoop();
+        }
+    }
+
     public void SetRoute(string? originIcao, string? destinationIcao) => _anchorManager.SetRoute(originIcao, destinationIcao);
+
+    public ManualFlightPlanService ManualFlightPlan => _manualFlightPlanService;
+    public bool RouteAutoRefreshEnabled { get; private set; } = true;
+    public TimeSpan RouteRefreshInterval { get; private set; } = TimeSpan.FromMinutes(20);
+    public DateTime? LastRouteWeatherRefreshUtc { get; private set; }
+    public DateTime? NextRouteWeatherRefreshUtc { get; private set; }
+    public RouteWeatherRefreshSummary? LastRouteWeatherSummary { get; private set; }
+    public event EventHandler<RouteWeatherRefreshSummary>? RouteWeatherRefreshed;
+
+    public void SetRouteRefreshIntervalMinutes(int minutes)
+    {
+        var clamped = Math.Clamp(minutes, 5, 120);
+        RouteRefreshInterval = TimeSpan.FromMinutes(clamped);
+        if (LastRouteWeatherRefreshUtc.HasValue)
+        {
+            NextRouteWeatherRefreshUtc = RouteAutoRefreshEnabled
+                ? LastRouteWeatherRefreshUtc.Value + RouteRefreshInterval
+                : null;
+        }
+
+        if (_anchorManager.FlightPlan != null && RouteAutoRefreshEnabled)
+        {
+            RestartRouteRefreshLoop();
+        }
+    }
+
+    public void SetRouteAutoRefreshEnabled(bool enabled)
+    {
+        RouteAutoRefreshEnabled = enabled;
+        if (!enabled)
+        {
+            StopRouteRefreshLoop();
+            NextRouteWeatherRefreshUtc = null;
+        }
+        else if (_anchorManager.FlightPlan != null)
+        {
+            NextRouteWeatherRefreshUtc = (LastRouteWeatherRefreshUtc ?? DateTime.UtcNow) + RouteRefreshInterval;
+            RestartRouteRefreshLoop();
+        }
+    }
+
+    public async Task<(bool Success, SimBriefPlan? Plan, RouteWeatherRefreshSummary? Summary, string? Error)> SetManualFlightPlanAsync(
+        ManualFlightPlanRequest request,
+        CancellationToken ct = default)
+    {
+        var (ok, plan, error) = await _manualFlightPlanService.BuildManualPlanAsync(request, ct);
+        if (!ok || plan == null)
+            return (false, null, null, error);
+
+        _routeRefreshCount = 0;
+        SetFlightPlan(plan);
+        var summary = await RefreshActiveRouteWeatherAsync(ct);
+        return (true, plan, summary, null);
+    }
+
+    public async Task<RouteWeatherRefreshSummary?> RefreshActiveRouteWeatherAsync(CancellationToken ct = default)
+    {
+        var plan = _anchorManager.FlightPlan;
+        if (plan == null)
+            return null;
+
+        await _routeRefreshLock.WaitAsync(ct);
+        try
+        {
+            _routeRefreshCount++;
+            var nextInterval = RouteAutoRefreshEnabled ? RouteRefreshInterval : (TimeSpan?)null;
+            var summary = await _manualFlightPlanService.RefreshRouteWeatherAsync(plan, nextInterval, _routeRefreshCount, ct);
+            LastRouteWeatherRefreshUtc = summary.RefreshedUtc;
+            NextRouteWeatherRefreshUtc = summary.NextRefreshUtc;
+            LastRouteWeatherSummary = summary;
+
+            try
+            {
+                RouteWeatherRefreshed?.Invoke(this, summary);
+            }
+            catch
+            {
+                // UI subscriber errors must not break background route updates
+            }
+
+            if (_isRunning && HasPositionFix && !CurrentAnchorState.IsFrozen)
+            {
+                await UpdateWeatherAsync();
+            }
+
+            return summary;
+        }
+        finally
+        {
+            _routeRefreshLock.Release();
+        }
+    }
+
+    public void ClearFlightPlan() => SetFlightPlan(null);
+
+    private void RestartRouteRefreshLoop()
+    {
+        StopRouteRefreshLoop();
+        _routeRefreshCts = new CancellationTokenSource();
+        var token = _routeRefreshCts.Token;
+        _ = RunRouteRefreshLoopAsync(token);
+    }
+
+    private void StopRouteRefreshLoop()
+    {
+        try
+        {
+            _routeRefreshCts?.Cancel();
+            _routeRefreshCts?.Dispose();
+        }
+        catch { }
+        _routeRefreshCts = null;
+    }
+
+    private async Task RunRouteRefreshLoopAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(RouteRefreshInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                if (_anchorManager.FlightPlan == null || !RouteAutoRefreshEnabled)
+                    continue;
+
+                try
+                {
+                    await RefreshActiveRouteWeatherAsync(token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    ErrorOccurred?.Invoke(this, $"Route weather auto-refresh error: {ex.Message}");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
 
     public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromMinutes(15);
     public List<LightningStrike> RecentStrikes { get; private set; } = new();
     public List<StormCell> DetectedStormCells { get; private set; } = new();
-    public List<AircraftTraffic> TrafficSnapshot { get; set; } = new();
+    private readonly SemaphoreSlim _updateLock = new(1, 1);
+    private readonly object _trafficLock = new();
+    private List<AircraftTraffic> _trafficSnapshot = new();
+    public SourceHealthTracker SourceHealth { get; }
+    public List<AircraftTraffic> TrafficSnapshot
+    {
+        get
+        {
+            lock (_trafficLock)
+            {
+                return new List<AircraftTraffic>(_trafficSnapshot);
+            }
+        }
+        set
+        {
+            lock (_trafficLock)
+            {
+                _trafficSnapshot = value != null ? new List<AircraftTraffic>(value) : new List<AircraftTraffic>();
+            }
+        }
+    }
     public RadarFrame? CurrentRadarFrame { get; private set; }
 
     public double TurbulenceIntensityScale
@@ -211,7 +404,7 @@ public class WeatherEngine : IDisposable
         if (!string.IsNullOrEmpty(stationId))
         {
             var st = _stationFinder.FindStation(stationId);
-            if (st != null) stationElevM = st.ElevationFeet * 0.3048;
+            if (st != null) stationElevM = st.ElevationFeet * WeatherUnits.FeetToMeters;
         }
         return _era5HistoricalFetcher.FetchHistoricalWeatherAsync(latitude, longitude, targetUtc, stationId, stationElevM, ct);
     }
@@ -291,8 +484,9 @@ public class WeatherEngine : IDisposable
 
     public WeatherEngine(StationFinder? stationFinder = null, IOfflineWeatherService? offlineService = null)
     {
-        _httpClient = new HttpClient();
-        _httpClient.DefaultRequestHeaders.Add("User-Agent", "SkyWeave/1.0");
+        SourceHealth = new SourceHealthTracker();
+        _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        _httpClient.DefaultRequestHeaders.Add("User-Agent", $"SkyWeave/{SkyWeaveVersion.Current}");
 
         var cache = new WeatherCache();
         _stationFinder = stationFinder ?? new StationFinder();
@@ -322,7 +516,8 @@ public class WeatherEngine : IDisposable
             _stationFinder,
             hazardAggregator,
             _vatsimAtisFetcher,
-            _offlineService);
+            _offlineService,
+            SourceHealth);
 
         _modeler = new AtmosphericModeler();
         _smoothingPipeline = new SmoothingPipeline();
@@ -330,6 +525,8 @@ public class WeatherEngine : IDisposable
         _anchorManager = new SkyAnchorManager(_stationFinder);
         _pluginManager = new PluginManager();
         _atmosphereModService = new AtmosphereModService();
+        _manualFlightPlanService = new ManualFlightPlanService(_stationFinder, metarFetcher, windsAloftFetcher, cache);
+        _nhcCycloneFetcher = new NhcCycloneFetcher(_httpClient, SourceHealth);
     }
 
     public WeatherEngine(
@@ -343,7 +540,8 @@ public class WeatherEngine : IDisposable
         AtmosphereModService? atmosphereModService = null,
         IOfflineWeatherService? offlineService = null)
     {
-        _httpClient = new HttpClient();
+        SourceHealth = pipeline.SourceHealth ?? new SourceHealthTracker();
+        _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         _pipeline = pipeline;
         _vatsimAtisFetcher = pipeline.VatsimAtisFetcher ?? new VatsimAtisFetcher(_httpClient);
         _stationFinder = stationFinder ?? new StationFinder();
@@ -355,6 +553,8 @@ public class WeatherEngine : IDisposable
         _anchorManager = new SkyAnchorManager(_stationFinder);
         _pluginManager = pluginManager ?? new PluginManager();
         _atmosphereModService = atmosphereModService ?? new AtmosphereModService();
+        _manualFlightPlanService = new ManualFlightPlanService(_stationFinder, pipeline.MetarFetcher, pipeline.WindsAloftFetcher, pipeline.Cache);
+        _nhcCycloneFetcher = new NhcCycloneFetcher(_httpClient, SourceHealth);
     }
 
     public async Task StartAsync(double latitude, double longitude, bool passive = false)
@@ -423,6 +623,60 @@ public class WeatherEngine : IDisposable
     public void SetPassiveMode(bool enabled)
     {
         _passiveMode = enabled;
+        _operationMode = enabled ? SkyWeaveOperationMode.AtmosphereOnly : SkyWeaveOperationMode.LivePreset;
+    }
+
+    public void SetOperationMode(SkyWeaveOperationMode mode)
+    {
+        _operationMode = mode;
+        _passiveMode = mode != SkyWeaveOperationMode.LivePreset;
+        _atmosphereModService.ConfigureForOperationMode(mode);
+    }
+
+    public async Task<IReadOnlyList<TropicalCyclone>> RefreshActiveCyclonesAsync(CancellationToken ct = default)
+    {
+        if (IsOfflineMode)
+        {
+            ActiveCyclones = Array.Empty<TropicalCyclone>();
+            return ActiveCyclones;
+        }
+
+        if (DateTime.UtcNow - _lastCycloneFetchUtc < TimeSpan.FromMinutes(30) && _lastCycloneFetchUtc != DateTime.MinValue)
+        {
+            return ActiveCyclones;
+        }
+
+        try
+        {
+            var storms = await _nhcCycloneFetcher.FetchActiveCyclonesAsync(ct).ConfigureAwait(false);
+            ActiveCyclones = storms;
+            _lastCycloneFetchUtc = DateTime.UtcNow;
+            return ActiveCyclones;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ErrorOccurred?.Invoke(this, $"NHC cyclone refresh warning: {ex.Message}");
+            return ActiveCyclones;
+        }
+    }
+
+    public static string? BuildDestinationLookaheadSummary(string? destinationIcao, double distanceNm, MetarData? destinationMetar)
+    {
+        if (string.IsNullOrWhiteSpace(destinationIcao) || distanceNm < 0 || distanceNm > 100.0)
+            return null;
+
+        var icao = destinationIcao.Trim().ToUpperInvariant();
+        if (destinationMetar == null)
+            return $"{icao} ({distanceNm:F0} NM ahead): Destination pre-loaded";
+
+        var cat = string.IsNullOrWhiteSpace(destinationMetar.FlightCategory) ? "VFR" : destinationMetar.FlightCategory;
+        var visKm = destinationMetar.VisibilityMeters >= 9999
+            ? "10+km"
+            : $"{Math.Max(0, destinationMetar.VisibilityMeters / 1000.0):F1}km";
+
+        return string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{icao} ({distanceNm:F0} NM): {cat} • {destinationMetar.WindDirectionDegrees:000}/{destinationMetar.WindSpeedKnots:00}kt • Vis {visKm} • Q{destinationMetar.AltimeterHpa:F0}");
     }
 
     public async Task UpdatePositionAsync(double latitude, double longitude, double altitudeFeet = 0)
@@ -497,6 +751,52 @@ public class WeatherEngine : IDisposable
         }
     }
 
+    private AirportData? _manualAnchorOverride;
+
+    /// <summary>
+    /// Resolves any ICAO code (from the local database or via live METAR station metadata),
+    /// updates position if found, and returns the resolved airport.
+    /// </summary>
+    public async Task<(bool Found, AirportData? Airport, string? Error)> SelectStationByIcaoAsync(string icao)
+    {
+        if (string.IsNullOrWhiteSpace(icao))
+            return (false, null, "ICAO code cannot be empty");
+
+        var clean = icao.Trim().ToUpperInvariant();
+        var airport = _stationFinder.FindStation(clean);
+        if (airport != null)
+        {
+            _manualAnchorOverride = airport;
+            await UpdatePositionAsync(airport.Latitude, airport.Longitude, airport.ElevationFeet);
+            return (true, airport, null);
+        }
+
+        try
+        {
+            var metar = await _pipeline.MetarFetcher.FetchMetarAsync(clean);
+            if (metar != null && metar.Latitude.HasValue && metar.Longitude.HasValue)
+            {
+                var synthetic = new AirportData
+                {
+                    IcaoId = clean,
+                    Name = metar.StationName ?? clean,
+                    Latitude = metar.Latitude.Value,
+                    Longitude = metar.Longitude.Value,
+                    ElevationFeet = (int)Math.Round((metar.ElevationMeters ?? 0.0) * WeatherUnits.MetersToFeet)
+                };
+                _manualAnchorOverride = synthetic;
+                await UpdatePositionAsync(synthetic.Latitude, synthetic.Longitude, synthetic.ElevationFeet);
+                return (true, synthetic, null);
+            }
+
+            return (false, null, $"Station '{clean}' not found in local database or live METAR feed");
+        }
+        catch (Exception ex)
+        {
+            return (false, null, $"Lookup failed for '{clean}': {ex.Message}");
+        }
+    }
+
     /// <summary>
     /// Fetches a standalone weather briefing for an airport station ICAO code without
     /// modifying the aircraft's active position or injection targets.
@@ -505,12 +805,19 @@ public class WeatherEngine : IDisposable
     {
         if (string.IsNullOrWhiteSpace(stationIcao)) return null;
 
-        var airport = _stationFinder.AllAirports.FirstOrDefault(a =>
-            string.Equals(a.IcaoId, stationIcao.Trim(), StringComparison.OrdinalIgnoreCase));
+        var clean = stationIcao.Trim().ToUpperInvariant();
+        var airport = _stationFinder.FindStation(clean);
 
         if (airport != null)
         {
             return await FetchBriefingWeatherAsync(airport.Latitude, airport.Longitude, airport.ElevationFeet, ct);
+        }
+
+        var metar = await _pipeline.MetarFetcher.FetchMetarAsync(clean);
+        if (metar?.Latitude != null && metar.Longitude != null)
+        {
+            var elevFeet = (metar.ElevationMeters ?? 0.0) * WeatherUnits.MetersToFeet;
+            return await FetchBriefingWeatherAsync(metar.Latitude.Value, metar.Longitude.Value, elevFeet, ct);
         }
 
         return null;
@@ -521,14 +828,21 @@ public class WeatherEngine : IDisposable
         if (CurrentAnchorState.IsFrozen)
             return;
 
+        await _updateLock.WaitAsync();
         try
         {
+            if (CurrentAnchorState.IsFrozen)
+                return;
+
             double fetchLat = _lastLatitude;
             double fetchLon = _lastLongitude;
 
             if (!string.IsNullOrEmpty(CurrentAnchorState.ActiveAnchorIcao))
             {
-                var anchor = _stationFinder.FindStation(CurrentAnchorState.ActiveAnchorIcao);
+                var anchor = _stationFinder.FindStation(CurrentAnchorState.ActiveAnchorIcao)
+                    ?? (string.Equals(_manualAnchorOverride?.IcaoId, CurrentAnchorState.ActiveAnchorIcao, StringComparison.OrdinalIgnoreCase)
+                        ? _manualAnchorOverride
+                        : null);
                 if (anchor != null)
                 {
                     fetchLat = anchor.Latitude;
@@ -546,7 +860,7 @@ public class WeatherEngine : IDisposable
                 if (!string.IsNullOrEmpty(station))
                 {
                     var st = _stationFinder.FindStation(station);
-                    if (st != null) stationElevM = st.ElevationFeet * 0.3048;
+                    if (st != null) stationElevM = st.ElevationFeet * WeatherUnits.FeetToMeters;
                 }
 
                 var sandboxState = SandboxWeatherBuilder.BuildWeatherState(
@@ -598,7 +912,7 @@ public class WeatherEngine : IDisposable
                 if (!string.IsNullOrEmpty(station))
                 {
                     var st = _stationFinder.FindStation(station);
-                    if (st != null) stationElevM = st.ElevationFeet * 0.3048;
+                    if (st != null) stationElevM = st.ElevationFeet * WeatherUnits.FeetToMeters;
                 }
 
                 var histState = await _era5HistoricalFetcher.FetchHistoricalWeatherAsync(
@@ -661,6 +975,28 @@ public class WeatherEngine : IDisposable
 
             _modeler.ApplySpatialGridAndThermals(state, _lastLatitude, _lastLongitude);
 
+            if (ActiveCyclones.Count > 0)
+            {
+                state.ActiveCyclones = new List<TropicalCyclone>(ActiveCyclones);
+            }
+
+            if (!string.IsNullOrWhiteSpace(_anchorManager.FlightPlan?.Destination))
+            {
+                var destIcao = _anchorManager.FlightPlan.Destination.Trim().ToUpperInvariant();
+                var destAirport = _stationFinder.FindStation(destIcao);
+                if (destAirport != null)
+                {
+                    var destDistNm = StationFinder.CalculateDistance(_lastLatitude, _lastLongitude, destAirport.Latitude, destAirport.Longitude);
+                    if (destDistNm <= 100.0)
+                    {
+                        var destMetar = string.Equals(state.StationId, destIcao, StringComparison.OrdinalIgnoreCase)
+                            ? state.ToMetarData()
+                            : null;
+                        state.DestinationWeatherSummary = BuildDestinationLookaheadSummary(destIcao, destDistNm, destMetar);
+                    }
+                }
+            }
+
             _smoothingPipeline.SetTarget(state);
 
             var currentState = _smoothingPipeline.GetCurrentState();
@@ -688,13 +1024,20 @@ public class WeatherEngine : IDisposable
         {
             ErrorOccurred?.Invoke(this, ex.Message);
         }
+        finally
+        {
+            _updateLock.Release();
+        }
     }
 
     public void Dispose()
     {
         Stop();
+        StopRouteRefreshLoop();
         _pluginManager?.Dispose();
         _httpClient?.Dispose();
+        _updateLock.Dispose();
+        _routeRefreshLock.Dispose();
     }
 }
 

@@ -16,33 +16,51 @@ public class HazardAggregator
 
     public double CalculatePrecipitationRate(MetarData metar)
     {
+        double maxRate = 0.0;
         foreach (var condition in metar.WeatherConditions)
         {
             if (WxPrecipRates.TryGetValue(condition, out var rate))
-                return rate;
-            
-            // Fallbacks for unknown combinations
-            var upper = condition.ToUpper();
-            if (upper.Contains("TS")) return 30.0;
-            if (upper.Contains("GR")) return 8.0;
+            {
+                if (rate > maxRate) maxRate = rate;
+                continue;
+            }
+
+            var upper = condition.ToUpperInvariant();
+            if (upper.Contains("VCTS") || upper.StartsWith("VC", StringComparison.Ordinal))
+                continue;
+
+            double tokenRate = 0.0;
+            if (upper.Contains("GR") || upper.Contains("GS"))
+                tokenRate = 8.0;
+            else if (upper.Contains("TS") && (upper.Contains("RA") || upper.Contains("SH")))
+                tokenRate = 30.0;
+
+            if (tokenRate > maxRate) maxRate = tokenRate;
         }
-        return 0.0;
+        return maxRate;
     }
 
     public double CalculateFreezingLevel(List<WindLayer> windLayers)
     {
-        for (int i = 0; i < windLayers.Count - 1; i++)
+        if (windLayers.Count == 0)
+            return 10000;
+
+        var ordered = windLayers.OrderBy(w => w.AltitudeFeet).ToList();
+        if (ordered[0].TemperatureCelsius <= 0)
+            return 0;
+
+        for (int i = 0; i < ordered.Count - 1; i++)
         {
-            if (windLayers[i].TemperatureCelsius >= 0 &&
-                windLayers[i + 1].TemperatureCelsius < 0)
+            if (ordered[i].TemperatureCelsius >= 0 &&
+                ordered[i + 1].TemperatureCelsius < 0)
             {
-                var t = windLayers[i].TemperatureCelsius /
-                        (windLayers[i].TemperatureCelsius - windLayers[i + 1].TemperatureCelsius);
-                return windLayers[i].AltitudeFeet +
-                       t * (windLayers[i + 1].AltitudeFeet - windLayers[i].AltitudeFeet);
+                var t = ordered[i].TemperatureCelsius /
+                        (ordered[i].TemperatureCelsius - ordered[i + 1].TemperatureCelsius);
+                return ordered[i].AltitudeFeet +
+                       t * (ordered[i + 1].AltitudeFeet - ordered[i].AltitudeFeet);
             }
         }
-        return 10000;
+        return 18000;
     }
 
     public double CalculateCeiling(MetarData metar)
@@ -84,14 +102,22 @@ public class HazardAggregator
     public double CalculateIcingIndex(List<IcingLayer> icingLayers)
     {
         if (icingLayers.Count == 0) return 0;
-        return Math.Min(1.0, icingLayers.Count / 5.0);
+        double maxSeverity = icingLayers.Max(l => l.Severity switch
+        {
+            IcingSeverity.Severe => 1.0,
+            IcingSeverity.Moderate => 0.65,
+            IcingSeverity.Light => 0.35,
+            _ => 0.0
+        });
+        double thicknessBonus = Math.Min(0.25, icingLayers.Count * 0.05);
+        return Math.Clamp(Math.Max(maxSeverity, icingLayers.Count / 5.0 * 0.6) + thicknessBonus * 0.4, 0.0, 1.0);
     }
 
     public double CalculateTurbulenceIndex(List<TurbulenceLayer> turbulenceLayers, List<LightningStrike> lightning, double altitudeFeet)
     {
         if (turbulenceLayers.Count == 0) return 0.02;
 
-        var localLayers = turbulenceLayers.Where(l => altitudeFeet >= l.BaseFeet - 2500 && altitudeFeet <= l.TopFeet + 2500).ToList();
+        var localLayers = turbulenceLayers.Where(l => altitudeFeet >= l.BaseFeet - 600 && altitudeFeet <= l.TopFeet + 600).ToList();
         if (localLayers.Count == 0) return 0.02; // Smooth air
 
         var maxIntensity = localLayers.Max(l => l.Intensity switch

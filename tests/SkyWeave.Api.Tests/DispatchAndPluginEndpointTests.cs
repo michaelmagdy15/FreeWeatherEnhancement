@@ -208,13 +208,53 @@ public class DispatchAndPluginEndpointTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, pfRes.StatusCode);
         var pfDoc = await pfRes.Content.ReadFromJsonAsync<JsonDocument>();
         Assert.NotNull(pfDoc);
-        Assert.Contains("SkyWeave v0.10.0", pfDoc.RootElement.GetProperty("shareableMarkdownCard").GetString());
+        Assert.Contains($"SkyWeave {SkyWeave.Core.SkyWeaveVersion.Display}", pfDoc.RootElement.GetProperty("shareableMarkdownCard").GetString());
 
         var ovRes = await _client.GetAsync("/overlay");
         Assert.Equal(HttpStatusCode.OK, ovRes.StatusCode);
         Assert.Equal("text/html", ovRes.Content.Headers.ContentType?.MediaType);
         var ovHtml = await ovRes.Content.ReadAsStringAsync();
         Assert.Contains("SkyWeave OBS Streamer HUD", ovHtml);
+    }
+
+    [Fact]
+    public async Task ManualFlightPlanEndpoints_SetRefreshAndClear_WorkEndToEnd()
+    {
+        var invalidRes = await _client.PostAsJsonAsync("/api/flightplan/manual", new { origin = "ZZZZ", destination = "KJFK" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidRes.StatusCode);
+
+        var setRes = await _client.PostAsJsonAsync("/api/flightplan/manual", new
+        {
+            origin = "HECA",
+            destination = "HEGN",
+            cruiseAltitudeFt = 29000,
+            refreshIntervalMinutes = 20,
+            routeAutoRefresh = true
+        });
+        Assert.Equal(HttpStatusCode.OK, setRes.StatusCode);
+        var setDoc = await setRes.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.NotNull(setDoc);
+        Assert.True(setDoc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal(20, setDoc.RootElement.GetProperty("refreshIntervalMinutes").GetInt32());
+        Assert.Equal("HECA", setDoc.RootElement.GetProperty("plan").GetProperty("origin").GetString());
+        Assert.Equal("HEGN", setDoc.RootElement.GetProperty("plan").GetProperty("destination").GetString());
+
+        var getRes = await _client.GetAsync("/api/flightplan");
+        Assert.Equal(HttpStatusCode.OK, getRes.StatusCode);
+        var getDoc = await getRes.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.NotNull(getDoc);
+        Assert.True(getDoc.RootElement.GetProperty("hasPlan").GetBoolean());
+        Assert.True(getDoc.RootElement.GetProperty("routeAutoRefresh").GetBoolean());
+
+        var refreshRes = await _client.PostAsJsonAsync("/api/flightplan/refresh", new { });
+        Assert.Equal(HttpStatusCode.OK, refreshRes.StatusCode);
+
+        var clearRes = await _client.PostAsJsonAsync("/api/flightplan/clear", new { });
+        Assert.Equal(HttpStatusCode.OK, clearRes.StatusCode);
+
+        var afterClear = await _client.GetFromJsonAsync<JsonDocument>("/api/flightplan");
+        Assert.NotNull(afterClear);
+        Assert.False(afterClear.RootElement.GetProperty("hasPlan").GetBoolean());
     }
 }
 

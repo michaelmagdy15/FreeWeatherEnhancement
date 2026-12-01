@@ -19,7 +19,7 @@ public class ApiStatus
     public bool IsRunning { get; set; } = true;
 
     [JsonPropertyName("version")]
-    public string Version { get; set; } = "0.6.0";
+    public string Version { get; set; } = SkyWeave.Core.SkyWeaveVersion.Current;
 
     [JsonPropertyName("simConnected")]
     public bool SimConnected { get; set; }
@@ -68,6 +68,9 @@ public class ApiStatus
 
     [JsonPropertyName("structuralIcePercent")]
     public double? StructuralIcePercent { get; set; }
+
+    [JsonPropertyName("operationMode")]
+    public string OperationMode { get; set; } = "LivePreset";
 }
 
 public class AircraftWeatherSnapshot
@@ -140,6 +143,9 @@ public class AircraftWeatherSnapshot
 
     [JsonPropertyName("structuralIcePercent")]
     public double? StructuralIcePercent { get; set; }
+
+    [JsonPropertyName("operationMode")]
+    public string OperationMode { get; set; } = "LivePreset";
 }
 
 public class EfbSnapshot
@@ -275,6 +281,15 @@ public class EfbSnapshot
 
     [JsonPropertyName("runwayReport")]
     public RunwayWindReport? RunwayReport { get; set; }
+
+    [JsonPropertyName("operationMode")]
+    public string OperationMode { get; set; } = "LivePreset";
+
+    [JsonPropertyName("destinationWeatherSummary")]
+    public string? DestinationWeatherSummary { get; set; }
+
+    [JsonPropertyName("activeCycloneCount")]
+    public int ActiveCycloneCount { get; set; }
 }
 
 public interface IWeatherDataProvider
@@ -313,6 +328,17 @@ public interface IWeatherDataProvider
     SkyAnchorState? GetAnchorState() => null;
     SimBriefPlan? GetFlightPlan() => null;
     void SetFlightPlan(SimBriefPlan? plan) { }
+    Task<(bool Success, SimBriefPlan? Plan, RouteWeatherRefreshSummary? Summary, string? Error)> SetManualFlightPlanAsync(ManualFlightPlanRequest request, CancellationToken ct = default)
+        => Task.FromResult<(bool, SimBriefPlan?, RouteWeatherRefreshSummary?, string?)>((false, null, null, "Not implemented"));
+    Task<RouteWeatherRefreshSummary?> RefreshRouteWeatherAsync(CancellationToken ct = default)
+        => Task.FromResult<RouteWeatherRefreshSummary?>(null);
+    void ClearFlightPlan() => SetFlightPlan(null);
+    RouteWeatherRefreshSummary? GetRouteWeatherSummary() => null;
+    bool GetRouteAutoRefreshEnabled() => true;
+    int GetRouteRefreshIntervalMinutes() => 20;
+    void SetRouteAutoRefreshConfig(bool enabled, int intervalMinutes) { }
+    DateTime? GetLastRouteRefreshUtc() => null;
+    DateTime? GetNextRouteRefreshUtc() => null;
     SoundingProfileData? GetSoundingData(double? aircraftAltFeet = null) => null;
     SynopticMapData? GetSynopticData(double rangeMiles = 100.0) => null;
     IReadOnlyList<AircraftTraffic> GetNearbyTraffic() => Array.Empty<AircraftTraffic>();
@@ -323,6 +349,8 @@ public interface IWeatherDataProvider
     void SetStructuralIcePercent(double? icePercent) { }
 
     Task<DispatchBriefing?> GenerateDispatchBriefingAsync() => Task.FromResult<DispatchBriefing?>(null);
+    IReadOnlyList<SourceHealthEntry> GetSourceHealth() => Array.Empty<SourceHealthEntry>();
+    AtmosphereModService? GetAtmosphereModService() => null;
     Task<string?> GenerateDispatchBriefingHtmlAsync(bool darkMode = false) => Task.FromResult<string?>(null);
     IReadOnlyList<PluginInfo> GetInstalledPlugins() => Array.Empty<PluginInfo>();
     bool SetPluginEnabled(string pluginId, bool enabled) => false;
@@ -333,6 +361,12 @@ public interface IWeatherDataProvider
 
     PostFlightSummaryReport GetPostFlightSummary() => new PostFlightSummaryGenerator().GenerateReport();
     Task<RunwayWindReport?> GetRunwayReportAsync(string? station = null) => Task.FromResult<RunwayWindReport?>(null);
+
+    SkyWeaveOperationMode OperationMode => SkyWeaveOperationMode.LivePreset;
+    void SetOperationMode(SkyWeaveOperationMode mode) { }
+    IReadOnlyList<TropicalCyclone> GetActiveCyclones() => Array.Empty<TropicalCyclone>();
+    Task<IReadOnlyList<TropicalCyclone>> RefreshActiveCyclonesAsync(CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<TropicalCyclone>>(Array.Empty<TropicalCyclone>());
 }
 
 public class EngineWeatherDataProvider : IWeatherDataProvider
@@ -409,6 +443,25 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
     {
         _engine.SetFlightPlan(plan);
     }
+
+    public Task<(bool Success, SimBriefPlan? Plan, RouteWeatherRefreshSummary? Summary, string? Error)> SetManualFlightPlanAsync(
+        ManualFlightPlanRequest request, CancellationToken ct = default)
+        => _engine.SetManualFlightPlanAsync(request, ct);
+
+    public Task<RouteWeatherRefreshSummary?> RefreshRouteWeatherAsync(CancellationToken ct = default)
+        => _engine.RefreshActiveRouteWeatherAsync(ct);
+
+    public void ClearFlightPlan() => _engine.ClearFlightPlan();
+    public RouteWeatherRefreshSummary? GetRouteWeatherSummary() => _engine.LastRouteWeatherSummary;
+    public bool GetRouteAutoRefreshEnabled() => _engine.RouteAutoRefreshEnabled;
+    public int GetRouteRefreshIntervalMinutes() => (int)Math.Round(_engine.RouteRefreshInterval.TotalMinutes);
+    public void SetRouteAutoRefreshConfig(bool enabled, int intervalMinutes)
+    {
+        _engine.SetRouteAutoRefreshEnabled(enabled);
+        _engine.SetRouteRefreshIntervalMinutes(intervalMinutes);
+    }
+    public DateTime? GetLastRouteRefreshUtc() => _engine.LastRouteWeatherRefreshUtc;
+    public DateTime? GetNextRouteRefreshUtc() => _engine.NextRouteWeatherRefreshUtc;
 
     private IReadOnlyList<AircraftTraffic> _trafficSnapshot = Array.Empty<AircraftTraffic>();
 
@@ -614,7 +667,7 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
             return Task.FromResult(new ApiStatus
             {
                 IsRunning = _engine.IsRunning,
-                Version = "0.6.0",
+                Version = SkyWeave.Core.SkyWeaveVersion.Current,
                 SimConnected = SimConnected,
                 IsInjecting = IsInjecting || (_engine.IsRunning && !_engine.PassiveMode),
                 CurrentStation = station ?? string.Empty,
@@ -630,7 +683,8 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
                 ActiveOfflinePackageName = _engine.ActiveOfflinePackage?.Name,
                 TrafficCount = TrafficCount,
                 HasWakeEncounter = HasWakeEncounter,
-                StructuralIcePercent = StructuralIcePercent
+                StructuralIcePercent = StructuralIcePercent,
+                OperationMode = _engine.OperationMode.ToString()
             });
         }
     }
@@ -707,7 +761,7 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
             var briefingState = await _engine.FetchBriefingWeatherAsync(reqLat, reqLon, reqAlt);
             if (briefingState == null) return null;
 
-            return BuildEfbSnapshot(
+            var snap = BuildEfbSnapshot(
                 briefingState,
                 snapshotId: Guid.NewGuid().ToString("N"),
                 sequenceNumber: 0,
@@ -717,6 +771,8 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
                 radar: _engine.CurrentRadarFrame,
                 isOnlineNetworkActive: IsOnlineNetworkActive,
                 onlineNetworkName: OnlineNetworkName);
+            snap.OperationMode = OperationMode.ToString();
+            return snap;
         }
 
         if (invalidStation)
@@ -736,7 +792,7 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
             aircraftSnapshot.State.StructuralIcePercent = StructuralIcePercent;
         }
 
-        return BuildEfbSnapshot(
+        var activeSnap = BuildEfbSnapshot(
             aircraftSnapshot.State,
             snapshotId: aircraftSnapshot.SnapshotId,
             sequenceNumber: aircraftSnapshot.SequenceNumber,
@@ -748,6 +804,8 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
             onlineNetworkName: OnlineNetworkName,
             trafficCount: TrafficCount,
             hasWakeEncounter: HasWakeEncounter);
+        activeSnap.OperationMode = OperationMode.ToString();
+        return activeSnap;
     }
 
     public async Task<VatsimAtisInfo?> GetAtisAsync(string? station = null)
@@ -891,7 +949,9 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
             StructuralIcePercent = state.StructuralIcePercent,
             InterpolatedStationIds = state.InterpolatedStationIds ?? new(),
             SpatialBlendSummary = state.SpatialBlendSummary ?? string.Empty,
-            RunwayReport = state.RunwayReport
+            RunwayReport = state.RunwayReport,
+            DestinationWeatherSummary = state.DestinationWeatherSummary,
+            ActiveCycloneCount = state.ActiveCyclones?.Count ?? 0
         };
     }
 
@@ -964,4 +1024,17 @@ public class EngineWeatherDataProvider : IWeatherDataProvider
 
         return null;
     }
+
+    public IReadOnlyList<SourceHealthEntry> GetSourceHealth() => _engine.SourceHealth.GetSnapshot();
+
+    public AtmosphereModService? GetAtmosphereModService() => _engine.AtmosphereMod;
+
+    public SkyWeaveOperationMode OperationMode => _engine.OperationMode;
+
+    public void SetOperationMode(SkyWeaveOperationMode mode) => _engine.SetOperationMode(mode);
+
+    public IReadOnlyList<TropicalCyclone> GetActiveCyclones() => _engine.ActiveCyclones;
+
+    public Task<IReadOnlyList<TropicalCyclone>> RefreshActiveCyclonesAsync(CancellationToken ct = default)
+        => _engine.RefreshActiveCyclonesAsync(ct);
 }

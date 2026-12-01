@@ -12,13 +12,22 @@ public class TestWeatherDataProvider : IWeatherDataProvider
 {
     public bool HasPositionFix { get; set; } = true;
     public AircraftWeatherSnapshot? MockSnapshot { get; set; }
+    private SkyWeaveOperationMode _operationMode = SkyWeaveOperationMode.LivePreset;
+    private readonly SkyWeave.Core.Services.AtmosphereModService _atmosphereModService =
+        new(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "skyweave-api-test-atmo-" + Guid.NewGuid().ToString("N")));
+    public List<TropicalCyclone> MockCyclones { get; } = new();
+
+    public SkyWeaveOperationMode OperationMode => _operationMode;
+    public void SetOperationMode(SkyWeaveOperationMode mode) => _operationMode = mode;
+    public IReadOnlyList<TropicalCyclone> GetActiveCyclones() => MockCyclones;
+    public SkyWeave.Core.Services.AtmosphereModService? GetAtmosphereModService() => _atmosphereModService;
 
     public Task<ApiStatus> GetStatusAsync()
     {
         return Task.FromResult(new ApiStatus
         {
             IsRunning = true,
-            Version = "0.6.0",
+            Version = SkyWeave.Core.SkyWeaveVersion.Current,
             SimConnected = true,
             IsInjecting = true,
             CurrentStation = "KJFK",
@@ -335,5 +344,65 @@ public class TestWeatherDataProvider : IWeatherDataProvider
         var st = !string.IsNullOrWhiteSpace(station) ? station : "KJFK";
         var rpt = SkyWeave.Core.Services.RunwayWindCalculator.AnalyzeStationRunways(st, 180, 12, 18);
         return Task.FromResult<RunwayWindReport?>(rpt);
+    }
+
+    public SimBriefPlan? ActiveFlightPlan { get; set; }
+    public SkyWeave.Core.Services.RouteWeatherRefreshSummary? MockRouteSummary { get; set; }
+    public bool RouteAutoRefresh { get; set; } = true;
+    public int RouteRefreshMinutes { get; set; } = 20;
+    public DateTime? LastRouteRefresh { get; set; }
+    public DateTime? NextRouteRefresh { get; set; }
+
+    public SimBriefPlan? GetFlightPlan() => ActiveFlightPlan;
+    public void SetFlightPlan(SimBriefPlan? plan) => ActiveFlightPlan = plan;
+    public bool GetRouteAutoRefreshEnabled() => RouteAutoRefresh;
+    public int GetRouteRefreshIntervalMinutes() => RouteRefreshMinutes;
+    public void SetRouteAutoRefreshConfig(bool enabled, int intervalMinutes)
+    {
+        RouteAutoRefresh = enabled;
+        RouteRefreshMinutes = Math.Clamp(intervalMinutes, 5, 120);
+    }
+    public SkyWeave.Core.Services.RouteWeatherRefreshSummary? GetRouteWeatherSummary() => MockRouteSummary;
+    public DateTime? GetLastRouteRefreshUtc() => LastRouteRefresh;
+    public DateTime? GetNextRouteRefreshUtc() => NextRouteRefresh;
+    public void ClearFlightPlan()
+    {
+        ActiveFlightPlan = null;
+        MockRouteSummary = null;
+        LastRouteRefresh = null;
+        NextRouteRefresh = null;
+    }
+
+    public async Task<(bool Success, SimBriefPlan? Plan, SkyWeave.Core.Services.RouteWeatherRefreshSummary? Summary, string? Error)> SetManualFlightPlanAsync(
+        SkyWeave.Core.Services.ManualFlightPlanRequest request,
+        CancellationToken ct = default)
+    {
+        var svc = new SkyWeave.Core.Services.ManualFlightPlanService(new SkyWeave.Core.Services.StationFinder());
+        var (ok, plan, err) = await svc.BuildManualPlanAsync(request, ct);
+        if (!ok || plan == null) return (false, null, null, err);
+        ActiveFlightPlan = plan;
+        var summary = await RefreshRouteWeatherAsync(ct);
+        return (true, plan, summary, null);
+    }
+
+    public Task<SkyWeave.Core.Services.RouteWeatherRefreshSummary?> RefreshRouteWeatherAsync(CancellationToken ct = default)
+    {
+        if (ActiveFlightPlan == null) return Task.FromResult<SkyWeave.Core.Services.RouteWeatherRefreshSummary?>(null);
+        var now = DateTime.UtcNow;
+        LastRouteRefresh = now;
+        NextRouteRefresh = RouteAutoRefresh ? now.AddMinutes(RouteRefreshMinutes) : null;
+        MockRouteSummary = new SkyWeave.Core.Services.RouteWeatherRefreshSummary(
+            ActiveFlightPlan.Origin,
+            ActiveFlightPlan.Destination,
+            ActiveFlightPlan.Waypoints.Count,
+            3,
+            -8.5,
+            $"{ActiveFlightPlan.Origin}: VFR 140/10KT",
+            $"{ActiveFlightPlan.Destination}: VFR 350/12KT",
+            now,
+            NextRouteRefresh,
+            1,
+            Array.Empty<SkyWeave.Core.Services.RouteWaypointWeatherUpdate>());
+        return Task.FromResult<SkyWeave.Core.Services.RouteWeatherRefreshSummary?>(MockRouteSummary);
     }
 }

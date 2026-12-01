@@ -8,13 +8,12 @@ public class WindsAloftFetcher
 {
     private readonly HttpClient _httpClient;
     private const string BaseUrl = "https://api.open-meteo.com/v1/forecast";
-    private const double FEET_TO_METERS = 0.3048;
-    private const double METERS_TO_FEET = 1 / FEET_TO_METERS;
+    private const double FEET_TO_METERS = WeatherUnits.FeetToMeters;
+    private const double METERS_TO_FEET = 1.0 / FEET_TO_METERS;
 
     private static readonly int[] PressureLevels =
     {
-        1000, 975, 950, 925, 900, 850, 800, 700, 600, 500,
-        400, 300, 250, 200, 150, 100, 70, 50, 30
+        1000, 950, 925, 900, 850, 800, 700, 600, 500, 400, 300, 250, 200, 150, 100
     };
 
     public WindsAloftFetcher(HttpClient httpClient)
@@ -29,7 +28,7 @@ public class WindsAloftFetcher
         {
             var result = await FetchRetry.WithRetryAsync(
                 () => FetchInternalAsync(latitude, longitude, regional.Value.model, regional.Value.name),
-                maxRetries: 3);
+                maxRetries: 2);
 
             if (result != null)
                 return result;
@@ -37,7 +36,7 @@ public class WindsAloftFetcher
 
         return await FetchRetry.WithRetryAsync(
             () => FetchInternalAsync(latitude, longitude, "ncep_gfs025", "GFS 0.25°"),
-            maxRetries: 3);
+            maxRetries: 2);
     }
 
     public string SelectRegionalModel(double latitude, double longitude)
@@ -68,7 +67,12 @@ public class WindsAloftFetcher
             var cloudCoverParams = string.Join(",", PressureLevels.Select(p => $"cloud_cover_{p}hPa"));
             var geopotentialParams = string.Join(",", PressureLevels.Select(p => $"geopotential_height_{p}hPa"));
 
-            var url = $"{BaseUrl}?latitude={latitude:F4}&longitude={longitude:F4}" +
+            var url = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "{0}?latitude={1:F4}&longitude={2:F4}",
+                BaseUrl,
+                latitude,
+                longitude) +
                      $"&hourly={tempParams},{windSpeedParams},{windDirParams},{humidityParams},{cloudCoverParams},{geopotentialParams}," +
                      $"cape,lifted_index,freezing_level_height,precipitation,shortwave_radiation" +
                      $"&pressure_level={string.Join(",", PressureLevels)}" +
@@ -77,7 +81,7 @@ public class WindsAloftFetcher
                      $"&past_hours=12" +
                      $"&forecast_days=1";
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var response = await _httpClient.GetFromJsonAsync<JsonElement>(url, cts.Token);
 
             return ParseWindsAloftResponse(response, latitude, longitude, modelName);
@@ -207,7 +211,9 @@ public class WindsAloftFetcher
                 levelData.CloudCoverPercent = cloudCoverValue;
 
             var geopotentialKey = $"geopotential_height_{pressure}hPa";
-            if (TryGetArrayDouble(hourly, geopotentialKey, timeIndex, out var gphValue) && gphValue > 0)
+            if (TryGetArrayDouble(hourly, geopotentialKey, timeIndex, out var gphValue) &&
+                !double.IsNaN(gphValue) &&
+                Math.Abs(gphValue) > 0.001)
             {
                 levelData.GeopotentialHeightMeters = gphValue;
                 levelData.AltitudeMeters = gphValue;
